@@ -42,6 +42,11 @@ const envSchema = z.object({
   // vez de la del GPS del vehiculo (ver velocityFleet.service.js).
   VELOCITY_FLEET_REFRESH_TOKEN: z.string().optional(),
 
+  // Hub GMNL Logistic (opcional): si HUB_URL y HUB_API_KEY estan definidos, las posiciones de los vehiculos se piden al hub
+  // (GET /api/v1/positions, solo lectura) y Velocity Fleet queda de respaldo. Sin esto, todo sigue como antes.
+  HUB_URL: z.string().optional(),
+  HUB_API_KEY: z.string().optional(),
+
   // GPS del celular del chofer (ubicacion en vivo + historial LocationPing). Apagado por
   // defecto: la ubicacion sale del GPS del vehiculo (Velocity Fleet). Con "false" el
   // backend ignora (sin error) lo que mande una app vieja, no guarda nada y no lista

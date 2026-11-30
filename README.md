@@ -45,6 +45,8 @@ cp .env.example .env
 | `INFORME_SEMANAL_PRUEBA_A` | Opcional. Correo que recibe una unica prueba del informe la primera vez que arranca con esta funcion |
 | `INFORME_SEMANAL_ENABLED` | Opcional. `false` apaga el informe semanal |
 | `VELOCITY_FLEET_REFRESH_TOKEN` | Opcional. Refresh Token de la cuenta de Velocity Fleet (GPS de vehiculo, seccion Mapa) - sin esto el Mapa sigue andando igual, solo con la ubicacion del celular del chofer |
+| `HUB_URL` | Opcional. Direccion base del hub GMNL Logistic (ej. `https://gmnl-logistic.vercel.app`). Junto con `HUB_API_KEY`, las posiciones de los vehiculos se piden al hub (`GET /api/v1/positions`, solo lectura) y Velocity Fleet queda de respaldo. Sin las dos, todo sigue como antes |
+| `HUB_API_KEY` | Opcional. Clave de servicio del hub (una de sus `GMNL_API_KEYS`), se envia en el header `X-Integration-Key` |
 | `PHONE_LOCATION_ENABLED` | `false` por defecto: el backend ignora (sin error) la ubicacion que mande el celular del chofer y no lista ubicaciones de celulares; los ETA en vivo usan el GPS del vehiculo (Velocity Fleet). `true` para volver a usar el GPS del celular |
 | `LOCATION_PING_RETENTION_DAYS` | Dias de historial de `LocationPing` que se conservan, default 90 - ver seccion "Monitoreo y costos" |
 | `RECORD_FILE_RETENTION_DAYS` | Dias que se conservan las fotos de comprobante de los servicios (`RecordFile`) en R2 antes de borrarse solas, default 90 (0 = nunca) - ver seccion "Monitoreo y costos" |
