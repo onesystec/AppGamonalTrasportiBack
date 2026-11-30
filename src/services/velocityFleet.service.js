@@ -1,4 +1,5 @@
 import { env } from "../config/env.js";
+import { getHubPositions, hubEnabled } from "./hubGps.service.js";
 
 // Integracion con Velocity Fleet (GPS de vehiculo, seccion Mapa) - ver
 // https://api-docs.velocityfleet.com. Todo el archivo es best-effort, mismo criterio
@@ -164,6 +165,15 @@ export const getFreshVehiclePositionByTarga = async (targa) => {
 };
 
 export const getVehicleLivePositions = async () => {
+  // Con HUB_URL y HUB_API_KEY se usa el hub GMNL Logistic; si el hub falla, se sigue con Velocity Fleet como siempre.
+  if (hubEnabled()) {
+    try {
+      return await getHubPositions();
+    } catch (error) {
+      console.warn(`[gps] el hub GMNL no respondio (${error.message}); se usa Velocity Fleet`);
+    }
+  }
+
   if (!env.VELOCITY_FLEET_REFRESH_TOKEN) return [];
 
   if (cachedPositions && Date.now() - cachedPositionsAt < POSITIONS_CACHE_MS) {
