@@ -39,6 +39,7 @@ import { getRecorridoForActor } from "../services/recorridoReal.service.js";
 import { linkSolicitudToRecord } from "../services/solicitud.service.js";
 import { getRecordChanges } from "../utils/recordChanges.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { emitHubEvent } from "../services/hubEvents.service.js";
 import { cachedResponse } from "../utils/responseCache.js";
 import { romeDay } from "../utils/romeTime.js";
 
@@ -47,6 +48,7 @@ const RECORDS_CACHE_TTL_MS = 60 * 1000;
 export const create = asyncHandler(async (req, res) => {
   const { solicitudId, ...data } = req.body;
   const record = await createRecord(data, { actor: req.user });
+  emitHubEvent({ entidad: "servicio", entidadId: record?.id, accion: "crear", actor: req.user, despues: record });
   if (solicitudId) await linkSolicitudToRecord(req.user, solicitudId, record.id);
   res.status(201).json({ success: true, data: { record } });
 });
@@ -186,6 +188,7 @@ export const getById = asyncHandler(async (req, res) => {
 
 export const update = asyncHandler(async (req, res) => {
   const record = await updateRecordForActor(req.user, req.params.id, req.body);
+  emitHubEvent({ entidad: "servicio", entidadId: req.params.id, accion: "editar", actor: req.user, despues: record, camposEnviados: Object.keys(req.body ?? {}) });
   res.status(200).json({ success: true, data: { record } });
 });
 
@@ -244,6 +247,7 @@ export const descompactar = asyncHandler(async (req, res) => {
 
 export const remove = asyncHandler(async (req, res) => {
   await deleteRecord(req.user, req.params.id);
+  emitHubEvent({ entidad: "servicio", entidadId: req.params.id, accion: "borrar", actor: req.user });
   res.status(204).send();
 });
 

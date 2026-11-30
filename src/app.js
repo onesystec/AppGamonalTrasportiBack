@@ -30,7 +30,8 @@ app.use(
 app.use(onesystecControl());
 // Antes de leer el cuerpo: una peticion de mas no gasta memoria ni CPU en parsear.
 app.use("/api", apiLimiter);
-app.use(express.json());
+// rawBody solo para el webhook del hub: su firma se calcula sobre los bytes exactos del cuerpo.
+app.use(express.json({ verify: (req, _res, buf) => { if (req.url.startsWith("/api/integraciones/hub/")) req.rawBody = buf; } }));
 if (env.NODE_ENV !== "test") {
   app.use(morgan(env.NODE_ENV === "development" ? "dev" : "combined"));
 }

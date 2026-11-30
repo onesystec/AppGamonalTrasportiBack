@@ -19,6 +19,8 @@ import { fusionarChoferes, previewFusion } from "../services/fusionChoferes.serv
 import { getMyGpsRespaldo, recordMyBackupLocation, setMyGpsRespaldo } from "../services/gpsRespaldo.service.js";
 import { AppError } from "../utils/AppError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { emitHubEvent } from "../services/hubEvents.service.js";
+import { entidadDeUsuario } from "../utils/hubEvents.js";
 import { buildDateRange } from "../utils/dateRange.js";
 
 export const list = asyncHandler(async (req, res) => {
@@ -33,16 +35,19 @@ export const getById = asyncHandler(async (req, res) => {
 
 export const create = asyncHandler(async (req, res) => {
   const user = await createUser(req.user, req.body);
+  emitHubEvent({ entidad: entidadDeUsuario(user), entidadId: user?.id, accion: "crear", actor: req.user, despues: user });
   res.status(201).json({ success: true, data: { user } });
 });
 
 export const update = asyncHandler(async (req, res) => {
   const user = await updateUser(req.user, req.params.id, req.body);
+  emitHubEvent({ entidad: entidadDeUsuario(user), entidadId: req.params.id, accion: "editar", actor: req.user, despues: user, camposEnviados: Object.keys(req.body ?? {}).filter((k) => !/pass|contras|token/i.test(k)) });
   res.status(200).json({ success: true, data: { user } });
 });
 
 export const remove = asyncHandler(async (req, res) => {
   await deleteUser(req.user, req.params.id);
+  emitHubEvent({ entidad: "usuario", entidadId: req.params.id, accion: "borrar", actor: req.user });
   res.status(204).send();
 });
 
