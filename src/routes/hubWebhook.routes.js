@@ -1,0 +1,19 @@
+import { Router } from "express";
+import { env } from "../config/env.js";
+import { verifyHubSignature } from "../utils/hubEvents.js";
+
+const router = Router();
+
+// Webhook que manda el hub GMNL Logistic (ver docs del hub, seccion "Propagacion"). Solo se acepta si trae la firma correcta
+// (HUB_WEBHOOK_KEY) y esta dentro de los 5 minutos. POR AHORA SOLO SE REGISTRA: no cambia ningun dato de esta app (cada app
+// decide si aplica un cambio; aplicarlo necesita relacionar los ids de las dos apps). Responde 200 para que el hub lo de por entregado.
+router.post("/", (req, res) => {
+  if (!env.HUB_WEBHOOK_KEY) return res.status(503).json({ success: false, message: "El webhook del hub no esta configurado" });
+  const check = verifyHubSignature(env.HUB_WEBHOOK_KEY, req.headers["x-gmnl-timestamp"], req.headers["x-gmnl-signature"], req.rawBody?.toString("utf8"));
+  if (!check.ok) return res.status(401).json({ success: false, message: "Firma invalida", motivo: check.motivo });
+  const evento = req.body?.evento;
+  console.info(`[hub] webhook recibido: ${evento?.accion} ${evento?.entidad} ${evento?.entidadId} (de ${evento?.app}, por ${evento?.usuario ?? "?"})`);
+  return res.status(200).json({ success: true, aplicado: false, motivo: "solo se registra" });
+});
+
+export default router;
