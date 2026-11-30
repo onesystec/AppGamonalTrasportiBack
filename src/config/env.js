@@ -46,6 +46,10 @@ const envSchema = z.object({
   // (GET /api/v1/positions, solo lectura) y Velocity Fleet queda de respaldo. Sin esto, todo sigue como antes.
   HUB_URL: z.string().optional(),
   HUB_API_KEY: z.string().optional(),
+  // Avisos de cambios al hub (opcional): con HUB_URL y HUB_EVENTS_KEY (la misma clave que HUB_EVENTS_KEY_TRASPORTI en el hub),
+  // esta app avisa de cada cambio en choferes, vehiculos y servicios. HUB_WEBHOOK_KEY firma lo que el hub nos manda.
+  HUB_EVENTS_KEY: z.string().optional(),
+  HUB_WEBHOOK_KEY: z.string().optional(),
 
   // GPS del celular del chofer (ubicacion en vivo + historial LocationPing). Apagado por
   // defecto: la ubicacion sale del GPS del vehiculo (Velocity Fleet). Con "false" el

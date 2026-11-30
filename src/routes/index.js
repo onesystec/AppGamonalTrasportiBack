@@ -1,5 +1,6 @@
 import { Router } from "express";
 import appRoutes from "./app.routes.js";
+import hubWebhookRoutes from "./hubWebhook.routes.js";
 import authRoutes from "./auth.routes.js";
 import bustaPagaRoutes from "./bustaPaga.routes.js";
 import memorandumRoutes from "./memorandum.routes.js";
@@ -80,5 +81,6 @@ router.use("/otros-gastos", otroGastoRoutes);
 router.use("/disponibilidad", disponibilidadRoutes);
 router.use("/telegram", telegramRoutes);
 router.use("/integraciones/onesystec", integracionOnesystecRoutes);
+router.use("/integraciones/hub/webhook", hubWebhookRoutes);
 
 export default router;

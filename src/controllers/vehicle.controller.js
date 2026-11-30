@@ -28,9 +28,11 @@ import {
   updateVehicleForActor,
 } from "../services/vehicle.service.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { emitHubEvent } from "../services/hubEvents.service.js";
 
 export const create = asyncHandler(async (req, res) => {
   const vehicle = await createVehicleRecordForActor(req.body, req.files);
+  emitHubEvent({ entidad: "vehiculo", entidadId: vehicle?.id, accion: "crear", actor: req.user, despues: vehicle });
   res.status(201).json({ success: true, data: { vehicle } });
 });
 
@@ -173,11 +175,13 @@ export const getById = asyncHandler(async (req, res) => {
 
 export const update = asyncHandler(async (req, res) => {
   const vehicle = await updateVehicleForActor(req.params.id, req.body, req.files);
+  emitHubEvent({ entidad: "vehiculo", entidadId: req.params.id, accion: "editar", actor: req.user, despues: vehicle, camposEnviados: Object.keys(req.body ?? {}) });
   res.status(200).json({ success: true, data: { vehicle } });
 });
 
 export const remove = asyncHandler(async (req, res) => {
   await deleteVehicleForActor(req.params.id);
+  emitHubEvent({ entidad: "vehiculo", entidadId: req.params.id, accion: "borrar", actor: req.user });
   res.status(204).send();
 });
 
