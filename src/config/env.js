@@ -50,6 +50,8 @@ const envSchema = z.object({
   // esta app avisa de cada cambio en choferes, vehiculos y servicios. HUB_WEBHOOK_KEY firma lo que el hub nos manda.
   HUB_EVENTS_KEY: z.string().optional(),
   HUB_WEBHOOK_KEY: z.string().optional(),
+  // Con "1" (y HUB_URL + HUB_API_KEY) esta app lee del hub sus personas y vehiculos y actualiza los que ya existen (ver hubSync.service.js).
+  HUB_SYNC: z.string().optional(),
 
   // GPS del celular del chofer (ubicacion en vivo + historial LocationPing). Apagado por
   // defecto: la ubicacion sale del GPS del vehiculo (Velocity Fleet). Con "false" el

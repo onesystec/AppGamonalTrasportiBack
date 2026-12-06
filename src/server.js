@@ -6,6 +6,7 @@ import { recalcularCircuitosBase } from "./services/circuitoBase.service.js";
 import { ensureKmhPago } from "./services/velocidadPago.service.js";
 import { convertirPendientesDirectos } from "./services/servicioDirecto.service.js";
 import { convertirSolicitudesConectadasPendientes } from "./services/collegamento.service.js";
+import { startHubSync } from "./services/hubSync.service.js";
 import { logMemoryNow, startMemoryMonitor } from "./utils/memoryMonitor.js";
 import { startAreaCAvisos, startAutoEnCamino, startFaltantesReminder, startInformeDiario, startInformeSemanal, startKmGpsSync, startMemorandumReminders, startRetentionScheduler, startSeguimientoMonitor } from "./services/retentionScheduler.js";
 
@@ -26,6 +27,7 @@ startAreaCAvisos();
 startMemorandumReminders();
 startInformeSemanal();
 startInformeDiario();
+startHubSync();
 // Solicitudes pendientes de empresas con servicios directos: pasan al Registro una vez al arrancar.
 setTimeout(() => void convertirPendientesDirectos().catch((err) => console.error("[servicio-directo] fallo la conversion:", err.message)), 20000);
 // Solicitudes de apps conectadas (App Piazza) que quedaron pendientes: pasan al Registro una vez al arrancar.

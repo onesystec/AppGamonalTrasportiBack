@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { env } from "../config/env.js";
 import { verifyHubSignature } from "../utils/hubEvents.js";
+import { hubSyncActivo, sincronizarConHub } from "../services/hubSync.service.js";
 
 const router = Router();
 
@@ -13,7 +14,11 @@ router.post("/", (req, res) => {
   if (!check.ok) return res.status(401).json({ success: false, message: "Firma invalida", motivo: check.motivo });
   const evento = req.body?.evento;
   console.info(`[hub] webhook recibido: ${evento?.accion} ${evento?.entidad} ${evento?.entidadId} (de ${evento?.app}, por ${evento?.usuario ?? "?"})`);
-  return res.status(200).json({ success: true, aplicado: false, motivo: "solo se registra" });
+  // Un aviso del hub = hay cambios en el hub: se vuelve a leer lo suyo (sin esperar a los 15 min). El hub es el maestro; aqui solo se
+  // actualizan personas y vehiculos que ya existen (ver hubSync.service.js). Sin HUB_SYNC=1 solo se registra, como antes.
+  if (!hubSyncActivo()) return res.status(200).json({ success: true, aplicado: false, motivo: "solo se registra" });
+  void sincronizarConHub();
+  return res.status(200).json({ success: true, aplicado: true, motivo: "sincronizacion lanzada" });
 });
 
 export default router;
