@@ -12,12 +12,13 @@ let corriendo = false;
 let ultima = 0;
 let resumen = null;
 
-export const hubSyncActivo = () => hubSyncEnabled(env.HUB_SYNC, env.HUB_URL, env.HUB_API_KEY);
+const claveSync = () => env.HUB_SYNC_KEY || env.HUB_API_KEY;
+export const hubSyncActivo = () => hubSyncEnabled(env.HUB_SYNC, env.HUB_URL, claveSync());
 export const ultimoResumenHubSync = () => resumen;
 
 const pedir = async (recurso) => {
   const res = await fetch(hubAppUrl(env.HUB_URL, "trasporti", recurso), {
-    headers: { "X-Integration-Key": env.HUB_API_KEY, Accept: "application/json" },
+    headers: { "X-Integration-Key": claveSync(), Accept: "application/json" },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`el hub respondio ${res.status} en ${recurso}`);
