@@ -52,6 +52,9 @@ const envSchema = z.object({
   HUB_WEBHOOK_KEY: z.string().optional(),
   // Con "1" (y HUB_URL + HUB_API_KEY) esta app lee del hub sus personas y vehiculos y actualiza los que ya existen (ver hubSync.service.js).
   HUB_SYNC: z.string().optional(),
+  // Clave de lectura del hub para la sincronizacion (GMNL_API_KEYS_TRASPORTI). Si falta se usa HUB_API_KEY, pero esa suele ser la clave general
+  // del GPS y el hub solo acepta la de la app en /api/v1/apps/trasporti/*; por eso se recomienda una variable aparte.
+  HUB_SYNC_KEY: z.string().optional(),
 
   // GPS del celular del chofer (ubicacion en vivo + historial LocationPing). Apagado por
   // defecto: la ubicacion sale del GPS del vehiculo (Velocity Fleet). Con "false" el
