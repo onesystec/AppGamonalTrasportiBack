@@ -1,6 +1,7 @@
 import { isDriverMode } from "../utils/modoChofer.js";
 import { sessionLifetimeSeconds, verifyToken } from "../utils/jwt.js";
 import { findUserByIdForAuth } from "../models/user.model.js";
+import { rechazoGmnl, usuarioGmnl } from "../utils/gmnlVista.js";
 import { AppError } from "../utils/AppError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
@@ -18,6 +19,14 @@ export const authenticate = asyncHandler(async (req, res, next) => {
     payload = verifyToken(token);
   } catch {
     throw new AppError("No autenticado: token invalido o expirado", 401);
+  }
+
+  // Vista de GMNL: usuario virtual que ve como el Admin y solo puede leer (sin Recursos Humanos ni nominas).
+  if (payload.gmnl === 1) {
+    const motivo = rechazoGmnl(req.method, req.originalUrl?.split("?")[0] ?? req.path);
+    if (motivo) throw new AppError(motivo, 403);
+    req.realUser = req.user = usuarioGmnl(payload.email);
+    return next();
   }
 
   // Se vuelve a leer el usuario en cada request (en vez de confiar solo en el payload)
