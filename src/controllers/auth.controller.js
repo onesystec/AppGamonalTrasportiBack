@@ -1,3 +1,7 @@
+import jwt from "jsonwebtoken";
+import { env } from "../config/env.js";
+import { AppError } from "../utils/AppError.js";
+import { clavesGmnl, GMNL_USER_ID, SESION_GMNL_S, usuarioGmnl, verificarPase } from "../utils/gmnlVista.js";
 import {
   changeOwnPassword,
   loginUser,
@@ -11,6 +15,14 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 export const login = asyncHandler(async (req, res) => {
   const { user, token } = await loginUser(req.body);
   res.status(200).json({ success: true, data: { user, token } });
+});
+
+// Vista de GMNL: cambia el pase firmado por GMNL por una sesion de solo lectura (ver utils/gmnlVista.js). Sin contrasena ni cuenta nueva.
+export const gmnl = asyncHandler(async (req, res) => {
+  const pase = verificarPase(req.body?.pase, clavesGmnl());
+  if (!pase) throw new AppError("Acceso desde GMNL invalido o caducado.", 401);
+  const accessToken = jwt.sign({ sub: GMNL_USER_ID, gmnl: 1, email: pase.email }, env.JWT_SECRET, { expiresIn: SESION_GMNL_S });
+  res.status(200).json({ success: true, data: { user: usuarioGmnl(pase.email), accessToken } });
 });
 
 export const sso = asyncHandler(async (req, res) => {
