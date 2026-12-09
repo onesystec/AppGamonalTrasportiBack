@@ -115,6 +115,8 @@ model User {
   resetPasswordExpires         DateTime?
   // Cuando se cambio la contrasena por ultima vez: las sesiones (tokens) emitidas antes de esa fecha dejan de valer.
   passwordChangedAt            DateTime?
+  // Moviles donde activo el acceso con huella / Face ID / PIN del dispositivo (ver services/dispositivoConfianza.service.js).
+  dispositivosConfianza        DispositivoConfianza[]
   // Documentos personales que la persona marca como "no tengo" (ver SELF_DOCUMENT_TYPES en document.service.js): dejan de figurar como faltantes.
   documentosNoTiene            TipoDocumento[]  @default([])
   ubicacionLat                 Float?
@@ -1695,4 +1697,29 @@ model CategoriaPagoChofer {
 
   @@unique([driverId, mes])
   @@map("categoria_pago_choferes")
+}
+
+// Acceso con huella / Face ID / PIN del movil. La biometria la comprueba el propio telefono: solo entonces la app saca este token
+// del almacen seguro (Keychain / Keystore) y lo cambia por una sesion normal. Aca se guarda solo el hash. El token rota en cada uso,
+// vence por inactividad y por un maximo absoluto (plazos por cargo en dispositivoConfianza.service.js) y deja de valer si cambia la
+// contrasena, el cargo o la cuenta se desactiva.
+model DispositivoConfianza {
+  id                String    @id @default(uuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nombre            String
+  tokenHash         String
+  // Token de la vuelta anterior: se acepta unos minutos (la respuesta pudo perderse sin red); despues, usarlo de nuevo
+  // significa que se copio y se revocan todos los dispositivos de la persona.
+  tokenAnteriorHash String?
+  rotadoEn          DateTime?
+  // Cargo al activarlo: si la oficina se lo cambia, hay que volver a entrar con la contrasena.
+  cargo             Cargo
+  creadoEn          DateTime  @default(now())
+  ultimoUso         DateTime  @default(now())
+  expiraEn          DateTime
+  revocadoEn        DateTime?
+
+  @@index([userId])
+  @@map("dispositivos_confianza")
 }

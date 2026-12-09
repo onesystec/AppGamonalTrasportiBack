@@ -1,3 +1,4 @@
+import { listarDispositivos, revocarDispositivos } from "../services/dispositivoConfianza.service.js";
 import {
   cleanupOldLocationPings,
   createUser,
@@ -135,4 +136,13 @@ export const fusionPreviewHandler = asyncHandler(async (req, res) => {
 export const fusionHandler = asyncHandler(async (req, res) => {
   const data = await fusionarChoferes(req.user, req.params.id, req.body.origenId);
   res.status(200).json({ success: true, data });
+});
+
+// Accesos con huella / Face ID de un usuario (solo el Admin, ver user.routes.js).
+export const listDispositivosUsuarioHandler = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: { dispositivos: await listarDispositivos(req.params.id) } });
+});
+
+export const revocarDispositivosUsuarioHandler = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: { revocados: await revocarDispositivos(req.params.id) } });
 });

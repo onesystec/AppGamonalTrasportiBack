@@ -9,10 +9,12 @@ import {
   getReturnEtaHandler,
   getRouteHistoryHandler,
   list,
+  listDispositivosUsuarioHandler,
   listLocations,
   postMyGpsRespaldoLocationHandler,
   registerPushTokenHandler,
   remove,
+  revocarDispositivosUsuarioHandler,
   setMyGpsRespaldoHandler,
   unregisterPushTokenHandler,
   update,
@@ -117,6 +119,9 @@ router.delete(
   remove
 );
 
+// Accesos con huella / Face ID de otra persona: los ve y los corta solo el Admin (como las claves de otros).
+router.get("/:id/dispositivos", validate(idParamSchema, "params"), authorize("OWNER"), listDispositivosUsuarioHandler);
+router.delete("/:id/dispositivos", validate(idParamSchema, "params"), authorize("OWNER"), revocarDispositivosUsuarioHandler);
 router.get("/:id/fusion/preview", validate(idParamSchema, "params"), authorize("OWNER"), validate(fusionSchema, "query"), fusionPreviewHandler);
 router.post("/:id/fusion", validate(idParamSchema, "params"), authorize("OWNER"), validate(fusionSchema), fusionHandler);
 

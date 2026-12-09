@@ -9,6 +9,7 @@ import {
   resetPassword,
   ssoLoginUser,
 } from "../services/auth.service.js";
+import { accederConDispositivo, activarDispositivo, listarDispositivos, revocarDispositivos } from "../services/dispositivoConfianza.service.js";
 import { toUserResponse } from "../services/user.service.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
@@ -51,4 +52,25 @@ export const changePassword = asyncHandler(async (req, res) => {
   // realUser: con el "modo chofer" activo req.user es una copia con otro cargo, pero la cuenta que cambia la clave es la de verdad.
   const { token } = await changeOwnPassword((req.realUser ?? req.user).id, req.body);
   res.status(200).json({ success: true, message: "Contrasena actualizada correctamente", data: { token } });
+});
+
+// ---- Acceso con huella / Face ID / PIN del dispositivo ----
+// realUser: con el "modo chofer" activo req.user es una copia con otro cargo; los dispositivos son de la cuenta de verdad.
+const cuenta = (req) => (req.realUser ?? req.user).id;
+
+export const activarDispositivoHandler = asyncHandler(async (req, res) => {
+  res.status(201).json({ success: true, data: await activarDispositivo(cuenta(req), req.body) });
+});
+
+export const accesoDispositivoHandler = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: await accederConDispositivo(req.body) });
+});
+
+export const listarDispositivosHandler = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: { dispositivos: await listarDispositivos(cuenta(req)) } });
+});
+
+export const revocarDispositivoHandler = asyncHandler(async (req, res) => {
+  await revocarDispositivos(cuenta(req), req.params.dispositivoId);
+  res.status(204).send();
 });

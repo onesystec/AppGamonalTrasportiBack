@@ -28,3 +28,18 @@ export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Escribe tu contrasena actual").max(200, "Contrasena invalida"),
   newPassword: passwordSchema,
 });
+
+// Acceso con huella / Face ID / PIN del dispositivo (ver services/dispositivoConfianza.service.js).
+export const activarDispositivoSchema = z.object({
+  password: z.string().min(1, "Escribe tu contrasena").max(200, "Contrasena invalida"),
+  nombre: z.string().trim().min(1).max(80).catch("Dispositivo"),
+});
+
+export const accesoDispositivoSchema = z.object({
+  dispositivoId: z.string().uuid("Dispositivo invalido"),
+  token: z.string().min(20, "Token invalido").max(200, "Token invalido"),
+});
+
+export const dispositivoParamSchema = z.object({
+  dispositivoId: z.string().uuid("Dispositivo invalido"),
+});
