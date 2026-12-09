@@ -65,7 +65,7 @@ export const findRecordsDetailed = ({ from, to, driverId, areaWhere }) =>
       driverId: true,
       driver: { select: { nombre: true, apellido: true } },
       vehicleId: true,
-      vehicle: { select: { targa: true, modelo: true } },
+      vehicle: { select: { targa: true, modelo: true, categoria: true, combustible: true } },
       extrasPiazzaZona: true,
       client: { select: { nombre: true } },
       horasDia: true,

@@ -60,3 +60,12 @@ export const deleteAreaCEntryById = (id) => prisma.areaCEntry.delete({ where: { 
 
 export const deleteAreaCEntriesByIds = (ids) =>
   prisma.areaCEntry.deleteMany({ where: { id: { in: ids } } });
+
+// Entradas al Area C de un rango de fechas (las eliminadas desde el Mapa no cuentan), con el area del vehiculo: para el gasto de Area C
+// del Resumen (ver getPagoServiciosForActor).
+export const findEntriesInRange = ({ from, to }) =>
+  prisma.areaCEntry.findMany({
+    where: { descartada: false, enteredAt: { gte: from, lt: to } },
+    orderBy: { enteredAt: "asc" },
+    select: { id: true, targa: true, enteredAt: true, pagado: true, paidAt: true, vehicle: { select: { area: true } } },
+  });

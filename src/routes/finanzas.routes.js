@@ -1,10 +1,10 @@
 import { FINANCE_ROLES } from "../utils/financeAccess.js";
 import { Router } from "express";
-import { getCategoriasPago, getTarifas, gastosServicios, pagoAparte, pagoServicios, pagos, presencias, putCategoriaPago, putTarifas, rankingKm, resumen, velocidadPago } from "../controllers/finanzas.controller.js";
+import { getCategoriasPago, getCostos, getTarifas, gastosServicios, pagoAparte, pagoServicios, pagos, presencias, putCategoriaPago, putCostos, putTarifas, rankingKm, resumen, velocidadPago } from "../controllers/finanzas.controller.js";
 import { authenticate } from "../middlewares/authenticate.js";
 import { authorize } from "../middlewares/authorize.js";
 import { validate } from "../middlewares/validate.js";
-import { categoriaPagoSchema, monthQuerySchema, pagoAparteSchema, pagoServiciosQuerySchema, pagosQuerySchema, presenciasQuerySchema, rankingKmQuerySchema, tarifasKmSchema, velocidadPagoSchema } from "../validators/finanzas.validator.js";
+import { categoriaPagoSchema, costosEstimadosSchema, monthQuerySchema, pagoAparteSchema, pagoServiciosQuerySchema, pagosQuerySchema, presenciasQuerySchema, rankingKmQuerySchema, tarifasKmSchema, velocidadPagoSchema } from "../validators/finanzas.validator.js";
 
 const router = Router();
 
@@ -24,5 +24,9 @@ router.get("/gastos-servicios", validate(monthQuerySchema, "query"), gastosServi
 // Tarifas por km (precio por km de cada categoria de vehiculo y la de DHL/AB Service): las ve la oficina y las cambia el Admin.
 router.get("/tarifas-km", authorize(...FINANCE_ROLES), getTarifas);
 router.put("/tarifas-km", authorize("OWNER", "RRHH"), validate(tarifasKmSchema), putTarifas);
+
+// Costos que el Resumen estima (Area C pagada y precio del litro): los ve la oficina y los cambia el Admin.
+router.get("/costos-estimados", authorize(...FINANCE_ROLES), getCostos);
+router.put("/costos-estimados", authorize("OWNER", "RRHH"), validate(costosEstimadosSchema), putCostos);
 
 export default router;

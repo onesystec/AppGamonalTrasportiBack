@@ -82,3 +82,11 @@ export const tarifasKmSchema = z.object({
   CASONATO: tarifa.optional(),
   DHL_AB: tarifa.optional(),
 });
+
+// Costos que el Resumen estima: lo que cuesta cada Area C pagada (EUR) y el precio del litro de benzina y de diesel (EUR/L).
+const importe = z.coerce.number({ invalid_type_error: "Importe invalido" }).min(0, "No puede ser negativo").max(1000, "Importe invalido");
+export const costosEstimadosSchema = z.object({
+  areaCEur: importe.optional(),
+  precioBenzinaEur: importe.optional(),
+  precioDieselEur: importe.optional(),
+});

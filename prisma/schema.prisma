@@ -234,6 +234,12 @@ enum CategoriaVehiculo {
 }
 
 // De quien es el vehiculo: Gamonal (la flota actual) o Piazza (vehiculos que aportara Piazza). Separa las pestanias de la lista del Mapa.
+// Combustible que usa el vehiculo: con el precio del litro de cada uno se estima el gasto de combustible del Resumen (ver costosEstimados.service.js).
+enum TipoCombustible {
+  BENZINA
+  DIESEL
+}
+
 enum EmpresaVehiculo {
   GAMONAL
   PIAZZA
@@ -256,6 +262,8 @@ model Vehiculo {
   grupo                 Grupo?
   estado                EstadoVehiculo     @default(DISPONIBLE)
   categoria             CategoriaVehiculo?
+  // Benzina o diesel. null = todavia sin cargar (los vehiculos de antes): su combustible no se puede estimar. Al crear uno nuevo es obligatorio.
+  combustible           TipoCombustible?
   poliza                DateTime?          @db.Date
   rTecnica              DateTime?          @db.Date
   // Kilometraje para el seguimiento de Tagliando (seccion Mecanica): kmActual - kmUltimoMantenimiento

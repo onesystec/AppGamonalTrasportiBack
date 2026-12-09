@@ -26,6 +26,8 @@ import { ensureCircuitSafe } from "./rutaEstimada.service.js";
 import { approvedByDriverForMonth, approvedListForMonth } from "./trabajoAdicional.service.js";
 import { ensureKmhPago, kmhPagoFor, kmhPagoInfo, pagoAparteFor, VELOCIDADES_PAGO } from "./velocidadPago.service.js";
 import { actorAreaKeys } from "../utils/areaAccess.js";
+import { findEntriesInRange } from "../models/areaCEntry.model.js";
+import { estimarCombustible, getCostosEstimados } from "./costosEstimados.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_LABELS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -972,12 +974,17 @@ export const getPagosChoferesForActor = async (actor, query) => {
 // adicionales: { "AAAA-MM": EUR } }. Es el mismo calculo que Pago a choferes (viajes compactados incluidos: el viaje se paga una vez, en su servicio principal).
 // Solo la oficina.
 const MAX_MESES_PAGO = 14;
+// Las entradas al Area C son de Milano: se cuentan en las areas Milano de su vehiculo (DHL o Extras Piazza); el resto (Farmacia, sin asignar)
+// solo entra en la vista de todas las areas.
+const AREA_C_KEY = { DHL: "dhl-milano", EXTRAS_PIAZZA: "piazza-milano" };
+
 export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
   if (!canManageFinance(actor)) throw new AppError("No autorizado", 403);
   await ensureKmhPago();
   const meses = [];
   for (let m = desde; m <= hasta && meses.length < MAX_MESES_PAGO; m = shiftMonth(m, 1)) meses.push(m);
   const areaKeys = actorAreaKeys(actor) ?? undefined;
+  const costos = await getCostosEstimados();
   const delMes = async (month) => {
     const { from, to } = windowFor(month, month);
     const rows = await findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then((list) => list.map(withEffectiveTolls));
@@ -987,14 +994,46 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
     const extra = await approvedByDriverForMonth(month, { areaKeys });
     let adicionales = 0;
     for (const a of extra.values()) adicionales += a.horasDia * tarifa.horaDiaEur + a.horasNoche * tarifa.horaNocheEur;
-    return { month, items: records.map((r) => ({ id: r.id, total: payOf(r, viajes).total })), adicionales: round2(adicionales) };
+    return {
+      month,
+      items: records.map((r) => {
+        const pay = payOf(r, viajes);
+        // Combustible aproximado: los km que se pagan (un viaje compactado cuenta una sola vez) x el consumo medio de la categoria del vehiculo x el precio del litro de su combustible (benzina o diesel).
+        const fuel = pay.incluidoEnViaje
+          ? { litros: 0, costo: 0 }
+          : estimarCombustible({ km: kmOfPay(r, pay), categoria: r.vehicle?.categoria, combustible: r.vehicle?.combustible, costos });
+        return {
+          id: r.id,
+          total: pay.total,
+          // Las tres piezas del pago: km (base), horas de espera y reperibilidad.
+          base: pay.pagoBase,
+          espera: pay.pagoEspera,
+          reperibilidad: pay.pagoReperibilidad,
+          // null = no se pudo estimar (vehiculo sin categoria o sin combustible cargado, o servicio sin km); un servicio que va dentro del viaje de otro no suma (ya lo cuenta el principal).
+          combustible: fuel ? round2(fuel.costo) : null,
+          litros: fuel ? round2(fuel.litros) : null,
+        };
+      }),
+      adicionales: round2(adicionales),
+    };
   };
   const resultados = [];
   for (let i = 0; i < meses.length; i += 4) resultados.push(...(await Promise.all(meses.slice(i, i + 4).map(delMes))));
+
+  // Area C: entradas del rango con su estado de pago; el dia es el de Roma. Las pagadas son gasto (a "areaCEur" cada una).
+  const ventana = windowFor(meses[0], meses[meses.length - 1]);
+  const entradas = await findEntriesInRange(ventana);
+  const areaC = entradas
+    .map((e) => ({ id: e.id, targa: e.targa, enteredAt: e.enteredAt, pagado: e.pagado, paidAt: e.paidAt, areaKey: AREA_C_KEY[e.vehicle?.area] ?? null }))
+    .filter((e) => meses.includes(romeDay(e.enteredAt).slice(0, 7)))
+    .filter((e) => areaKeys === undefined || (e.areaKey != null && areaKeys.includes(e.areaKey)));
+
   return {
     meses,
     items: resultados.flatMap((r) => r.items),
     adicionales: Object.fromEntries(resultados.map((r) => [r.month, r.adicionales])),
+    areaC,
+    costos,
   };
 };
 

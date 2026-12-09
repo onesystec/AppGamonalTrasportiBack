@@ -10,7 +10,8 @@ const base = new PrismaClient({
 // Tablas de las que dependen las respuestas cacheadas (listado de servicios con su combustible). Los
 // nombres de chofer/vehiculo/cliente tambien salen en ese listado, pero cambian poco (y esas tablas
 // se escriben seguido por la ubicacion y el GPS), asi que quedan cubiertas solo por el TTL.
-const CACHE_MODELS = new Set(["Record", "RegistroCombustible", "MancatoPagamento", "Multa"]);
+// AreaCEntry (el Area C pagada es gasto del Resumen) y Configuracion (precio del litro, importe del Area C) tambien: se escriben poco.
+const CACHE_MODELS = new Set(["Record", "RegistroCombustible", "MancatoPagamento", "Multa", "AreaCEntry", "Configuracion"]);
 const WRITE_OPERATIONS = new Set([
   "create",
   "createMany",

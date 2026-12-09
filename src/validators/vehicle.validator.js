@@ -8,6 +8,9 @@ const categoriaField = z.preprocess(
     .optional()
 );
 
+// Combustible del vehiculo. Al crear es obligatorio; al editar se puede cambiar (no se puede dejar vacio).
+const COMBUSTIBLE_VALUES = ["BENZINA", "DIESEL"];
+
 // SIN_ASIGNAR: vehiculos importados automaticamente desde Velocity Fleet (ver
 // syncVehiclesFromVelocityFleetForActor en vehicle.service.js) que todavia no tienen
 // area real cargada a mano.
@@ -36,6 +39,7 @@ export const createVehicleSchema = z.object({
   grupo: z.enum(GRUPO_VALUES, { errorMap: () => ({ message: "Grupo invalido" }) }).optional(),
   estado: z.enum(ESTADO_VEHICULO_VALUES).optional(),
   categoria: categoriaField,
+  combustible: z.enum(COMBUSTIBLE_VALUES, { errorMap: () => ({ message: "Elige si usa benzina o diesel" }) }),
   poliza: z.coerce.date().optional(),
   rTecnica: z.coerce.date().optional(),
   kmUltimoMantenimiento: z.coerce.number().nonnegative().optional(),
@@ -52,6 +56,7 @@ export const updateVehicleSchema = z.object({
   grupo: z.enum(GRUPO_VALUES).optional(),
   estado: z.enum(ESTADO_VEHICULO_VALUES).optional(),
   categoria: categoriaField,
+  combustible: z.enum(COMBUSTIBLE_VALUES, { errorMap: () => ({ message: "Combustible invalido" }) }).optional(),
   poliza: z.coerce.date().optional(),
   rTecnica: z.coerce.date().optional(),
   kmUltimoMantenimiento: z.coerce.number().nonnegative().optional(),

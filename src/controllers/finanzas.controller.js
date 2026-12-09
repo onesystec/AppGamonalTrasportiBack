@@ -9,6 +9,7 @@ import {
 import { buildPresenciasWorkbook, presenciasFileName } from "../services/presenciasExcel.service.js";
 import { setKmhPagoForActor, setPagoAparteForActor } from "../services/velocidadPago.service.js";
 import { getTarifasKm, setTarifasKm } from "../services/tarifas.service.js";
+import { getCostosEstimados, setCostosEstimados } from "../services/costosEstimados.service.js";
 import { getCategoriasPagoForActor, setCategoriaPagoForActor } from "../services/categoriaPago.service.js";
 import { sharedForOffice } from "../utils/responseCache.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -77,4 +78,12 @@ export const getTarifas = asyncHandler(async (req, res) => {
 
 export const putTarifas = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: { tarifas: await setTarifasKm(req.body) } });
+});
+
+export const getCostos = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: { costos: await getCostosEstimados() } });
+});
+
+export const putCostos = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: { costos: await setCostosEstimados(req.body) } });
 });
