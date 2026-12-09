@@ -19,6 +19,7 @@ import { computeShiftHours, isDayTime, splitDayNightMinutes } from "../utils/wor
 import { kmFacturables } from "../utils/kmFacturables.js";
 import { cortadoConKm } from "../utils/workedRecords.js";
 import { withEffectiveTolls } from "../utils/tollCost.js";
+import { attachPeajesEstimados } from "./peajesEstimados.service.js";
 import { getMancatoStatsForActor } from "./mancato.service.js";
 import { getMultaStatsForActor } from "./multa.service.js";
 import { getApprovedPermisosForMonth, getAttendanceByDriver } from "./permiso.service.js";
@@ -482,7 +483,7 @@ export const getFinanzasResumenForActor = async (actor, query) => {
     privileged ? countRecordsByHorasEstado({ estado: "PENDIENTE", spedizzioneFilter: spedizzioneFilterForActor(actor) }) : Promise.resolve(0),
   ]);
 
-  const records = rawRecords.map(withEffectiveTolls);
+  const records = (await attachPeajesEstimados(rawRecords)).map(withEffectiveTolls);
 
   const limitDay = comparisonLimitDay(month);
   const prevMonth = shiftMonth(month, -1);
@@ -853,7 +854,7 @@ export const getPagosChoferesForActor = async (actor, query) => {
   const driverId = privileged ? query.driverId : actor.id;
 
   // El pago a choferes es el pago completo: las multas pendientes NO se restan aca (se ven en Multas).
-  const allRecords = await findRecordsDetailed({ from, to, driverId, areaWhere: recordAreaWhere(actor) }).then((rows) => rows.map(withEffectiveTolls));
+  const allRecords = await findRecordsDetailed({ from, to, driverId, areaWhere: recordAreaWhere(actor) }).then(attachPeajesEstimados).then((rows) => rows.map(withEffectiveTolls));
   const records = allRecords.filter((r) => monthOfRecord(r) === month && isPayable(r));
 
   const byDriver = new Map();
@@ -987,7 +988,7 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
   const costos = await getCostosEstimados();
   const delMes = async (month) => {
     const { from, to } = windowFor(month, month);
-    const rows = await findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then((list) => list.map(withEffectiveTolls));
+    const rows = await findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then(attachPeajesEstimados).then((list) => list.map(withEffectiveTolls));
     const records = rows.filter((r) => monthOfRecord(r) === month && isPayable(r));
     const viajes = buildViajeContext(records);
     const tarifa = tariffForMonth(month);
@@ -1100,7 +1101,7 @@ export const getKmRankingForActor = async (actor, query) => {
   const from = new Date(new Date(`${firstDay}T00:00:00.000Z`).getTime() - DAY_MS);
   const to = new Date(Date.now() + 2 * DAY_MS);
 
-  const allRecords = await findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then((rows) => rows.map(withEffectiveTolls));
+  const allRecords = await findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then(attachPeajesEstimados).then((rows) => rows.map(withEffectiveTolls));
   const keys = actorAreaKeys(actor);
   const records = allRecords.filter((r) => {
     const day = romeDay(r.fechaServicio);
@@ -1241,7 +1242,7 @@ export const getGastosServiciosForActor = async (actor, query) => {
 
   const auditWindow = windowFor(shiftMonth(month, -(SERIES_MONTHS - 1)), month);
   const [all, combustibleRevisar] = await Promise.all([
-    findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then((rows) => rows.map(withEffectiveTolls)),
+    findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then(attachPeajesEstimados).then((rows) => rows.map(withEffectiveTolls)),
     loadFuelToAudit(auditWindow, recordAreaWhere(actor)),
   ]);
   const records = all.filter((r) => monthOfRecord(r) === month && recordGastosTotal(r) > 0);

@@ -32,7 +32,7 @@ const segmentDistanceM = (p, a, b) => {
 
 // Peajes por los que pasa una ruta (GeoJSON LineString): los que quedan a menos de radiusM de alguno de sus tramos, en el orden en
 // que se cruzan. Es lo que se pinta en el mapa y lo que sirve para comprobar que una ruta "sin peaje" realmente no pasa por ninguno.
-export const peajesEnRuta = async (geometria, { radiusM = 70 } = {}) => {
+export const peajesEnRuta = async (geometria, { radiusM = 70, conOrden = false } = {}) => {
   const coords = geometria?.coordinates;
   if (!coords || coords.length < 2) return [];
   const peajes = await listPeajes();
@@ -50,7 +50,9 @@ export const peajesEnRuta = async (geometria, { radiusM = 70 } = {}) => {
       }
     }
   }
-  return found.sort((a, b) => a.orden - b.orden).map(({ orden, ...peaje }) => peaje);
+  const ordered = found.sort((a, b) => a.orden - b.orden);
+  // conOrden: ademas devuelve en que vertice de la ruta se cruza cada peaje (para partir una ruta en ida y vuelta).
+  return conOrden ? ordered : ordered.map(({ orden, ...peaje }) => peaje);
 };
 
 export const peajeLabel = (peaje) => peaje.nombre ?? (peaje.tipo === "PORTALE" ? "Portico free-flow" : "Peaje sin nombre");
@@ -62,26 +64,38 @@ const sameOperator = (a, b) => !a.operador || !b.operador || a.operador === b.op
 // (entrada -> salida). Un portico free-flow es un pago por si solo, y una caseta que queda sin pareja se marca como "barrera unica"
 // (sistema abierto, o la otra caseta no esta en el catalogo): hay que revisarla. Es una estimacion: OpenStreetMap no dice que
 // autopista es cerrada y cual abierta.
+const coord = (peaje) => [Math.round(peaje.lat * 1e5) / 1e5, Math.round(peaje.lng * 1e5) / 1e5];
+
+// Cada pago lleva ademas una clave estable ("k": el mismo tramo da la misma clave sin importar el sentido) y las coordenadas de sus casetas, para
+// ponerle precio (ver utils/peajeTarifa.js).
 export const agruparPagos = (peajes) => {
   const pagos = [];
   for (let i = 0; i < peajes.length; i += 1) {
     const actual = peajes[i];
     const siguiente = peajes[i + 1];
     if (actual.tipo === "PORTALE") {
-      pagos.push({ tipo: "FREE_FLOW", desde: peajeLabel(actual), hasta: null, operador: actual.operador ?? null });
+      pagos.push({ tipo: "FREE_FLOW", k: `U:${actual.id}`, desde: peajeLabel(actual), hasta: null, operador: actual.operador ?? null, a: coord(actual), b: null });
     } else if (siguiente && siguiente.tipo !== "PORTALE" && sameOperator(actual, siguiente)) {
+      const [x, y] = [actual.id, siguiente.id].sort();
       pagos.push({
         tipo: "ENTRADA_SALIDA",
+        k: `E:${x}|${y}`,
         desde: peajeLabel(actual),
         hasta: peajeLabel(siguiente),
         operador: actual.operador ?? siguiente.operador ?? null,
+        a: coord(actual),
+        b: coord(siguiente),
       });
       i += 1;
     } else {
-      pagos.push({ tipo: "BARRERA_UNICA", desde: peajeLabel(actual), hasta: null, operador: actual.operador ?? null });
+      pagos.push({ tipo: "BARRERA_UNICA", k: `U:${actual.id}`, desde: peajeLabel(actual), hasta: null, operador: actual.operador ?? null, a: coord(actual), b: null });
     }
   }
   return pagos;
 };
+
+// Forma compacta de un pago para guardarlo en el servicio (Record.peajesRuta).
+const TIPO_CORTO = { FREE_FLOW: "F", BARRERA_UNICA: "B", ENTRADA_SALIDA: "E" };
+export const pagoCompacto = (pago) => ({ k: pago.k, tp: TIPO_CORTO[pago.tipo], d: pago.desde, h: pago.hasta, op: pago.operador, a: pago.a, b: pago.b });
 
 export const pagoTexto = (pago) => (pago.hasta ? `${pago.desde} → ${pago.hasta}` : pago.desde);

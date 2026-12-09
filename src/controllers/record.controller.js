@@ -225,7 +225,8 @@ export const sinSustentar = asyncHandler(async (req, res) => {
 export const circuitoMapa = asyncHandler(async (req, res) => {
   const record = await getRecordByIdForActor(req.user, req.params.id);
   // "?recalcular=1": el Admin vuelve a calcular el circuito de un servicio ya guardado (por ejemplo tras mejorar el calculo de rutas).
-  const data = await getCircuitMapData(record.id, { recalcular: req.query.recalcular === "1" && req.user.cargo === "OWNER" });
+  // Los precios de los peajes son datos economicos: el chofer no los ve.
+  const data = await getCircuitMapData(record.id, { recalcular: req.query.recalcular === "1" && req.user.cargo === "OWNER", conPrecios: req.user.cargo !== "CHOFER" });
   res.status(200).json({ success: true, data: data ?? { circuito: null, puntos: [], geometria: null } });
 });
 

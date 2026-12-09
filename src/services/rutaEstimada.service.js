@@ -10,7 +10,10 @@ import { AppError } from "../utils/AppError.js";
 import { distanceMeters, estimateDriveMinutes } from "../utils/stopDetection.js";
 import { findGroupMembers } from "../models/compactado.model.js";
 import { geocodeAddress } from "./geocoding.service.js";
-import { agruparPagos, pagoTexto, peajeLabel, peajesEnRuta } from "./peajes.service.js";
+import { agruparPagos, pagoCompacto, pagoTexto, peajeLabel, peajesEnRuta } from "./peajes.service.js";
+import { getTarifario, guardarPeajesRuta } from "./peajesEstimados.service.js";
+import { precioPago } from "../utils/peajeTarifa.js";
+import { claseDeCategoria } from "../utils/peajeTarifasOficiales.js";
 import { calculateRoute } from "./routing.service.js";
 
 // Estimacion del tiempo de un servicio SOLO con sus direcciones, para cuando no hay datos de GPS ni del
@@ -267,6 +270,8 @@ const peajesDeLegs = async (legs, sinPeaje) => {
   const pagosIda = agruparPagos(ida);
   const pagosVuelta = agruparPagos(vuelta);
   return {
+    // Los pagos completos (con su clave y casetas) para estimar su costo; no se guardan dentro del circuito (ver ensureCircuit).
+    estructurados: { ida: pagosIda.map(pagoCompacto), vuelta: pagosVuelta.map(pagoCompacto) },
     // Lo que declaro el chofer (true = no uso peaje) y si la ruta calculada realmente lo evita.
     idaSinPeaje: sinPeaje.ida,
     vueltaSinPeaje: sinPeaje.vuelta,
@@ -318,6 +323,7 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
   const legs = await routeLegs(points, sinPeaje);
   // Base de pago: el mismo circuito por la ruta estandar (con peajes), sin mirar lo que declaro el chofer. Solo hace falta otro calculo si declaro "sin peaje".
   const legsBase = sinPeaje.ida || sinPeaje.vuelta ? await routeLegs(points, {}) : legs;
+  const { estructurados: pagosRuta, ...peajesLegs } = await peajesDeLegs(legs, sinPeaje);
   const circuito = {
     km: round1(legs.idaKm + legs.vueltaKm),
     idaKm: round1(legs.idaKm),
@@ -345,7 +351,7 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
     servicios: members.map((m) => m.codigo),
     viaje: viajeRecibido ? "ANULADO_Y_RECIBIDO" : undefined,
     firma,
-    peajes: await peajesDeLegs(legs, sinPeaje),
+    peajes: peajesLegs,
     fuente: legs.estimada ? "estimada" : "ruta",
     calculadaAt: new Date().toISOString(),
   };
@@ -376,6 +382,8 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
     circuitoKmBase: circuito.base.km,
     circuitoMinBase: circuito.base.min,
   });
+  // Peajes de la ruta planificada: respaldo para estimar el costo (los del GPS, si ya estan, son mas fieles y no se pisan).
+  if (holder.peajesRuta?.fuente !== "GPS") await guardarPeajesRuta(holder.id, { fuente: "RUTA", ...pagosRuta });
   // El servicio recibido ya no tiene circuito propio (el viejo salia de la base y quedaba desactualizado): lo cubre el del viaje.
   if (viajeRecibido) {
     for (const m of members.filter((x) => x.id !== holder.id && (x.circuito || x.circuitoKm != null))) {
@@ -495,7 +503,7 @@ export const computeEstimacionForRecord = async (recordId) => {
 
 // Todo lo que hace falta para dibujar el circuito en un mapa y comprobar que es correcto: los puntos en orden (salida,
 // retiro, paradas, regreso), el recorrido por calles y el detalle de km de cada tramo.
-export const getCircuitMapData = async (recordId, { recalcular = false } = {}) => {
+export const getCircuitMapData = async (recordId, { recalcular = false, conPrecios = true } = {}) => {
   // recalcular (solo el Admin lo pide, ver el controlador): vuelve a calcular el circuito guardado con el calculo de rutas actual.
   const circuito = await ensureCircuit(recordId, { force: recalcular });
   if (!circuito) return null;
@@ -510,10 +518,12 @@ export const getCircuitMapData = async (recordId, { recalcular = false } = {}) =
     calculateRoute(ida, { evitarPeajes: sinPeaje.ida }),
     calculateRoute([last, points.base], { evitarPeajes: sinPeaje.vuelta }),
   ]);
-  const [peajesIda, peajesVuelta] = await Promise.all([
+  const [peajesIda, peajesVuelta, tarifario] = await Promise.all([
     idaRoute ? peajesEnRuta(idaRoute.geometria) : [],
     backRoute ? peajesEnRuta(backRoute.geometria) : [],
+    conPrecios ? getTarifario().catch(() => null) : null,
   ]);
+  const clase = claseDeCategoria(record.vehicle?.categoria);
   const ruta = (tipo, route, sin, peajes) => ({
     tipo,
     // El chofer declaro que no uso peaje en este sentido y la ruta dibujada lo evita (si no se pudo evitar, "evitado" es false).
@@ -522,7 +532,8 @@ export const getCircuitMapData = async (recordId, { recalcular = false } = {}) =
     geometria: route?.geometria ?? null,
     peajes: peajes.map((p) => ({ id: p.id, nombre: peajeLabel(p), operador: p.operador, tipo: p.tipo, lat: p.lat, lng: p.lng })),
     // Cuantos pagos son (entrada + salida = 1): ver agruparPagos.
-    pagos: agruparPagos(peajes),
+    // Cada pago con su precio aproximado (ver utils/peajeTarifa.js): { eur, base, n }.
+    pagos: agruparPagos(peajes).map((pago) => (conPrecios ? { ...pago, precio: precioPago(pagoCompacto(pago), tarifario, clase) } : pago)),
   });
   return {
     circuito,

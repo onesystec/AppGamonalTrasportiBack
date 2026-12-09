@@ -146,6 +146,8 @@ const RECORD_SELECT_LIST = {
   circuito: true,
   circuitoKmBase: true,
   circuitoMinBase: true,
+  // Peajes por los que pasa el servicio (GPS o ruta), para estimar su costo cuando no hay comprobantes.
+  peajesRuta: true,
   recorridoEstado: true,
   retiroPaqueteAt: true,
   kilometros: true,

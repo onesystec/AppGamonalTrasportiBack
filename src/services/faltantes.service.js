@@ -1,3 +1,4 @@
+import { attachPeajesEstimados } from "./peajesEstimados.service.js";
 import { FALTANTES_DESDE } from "../config/faltantes.js";
 import { findFinishedForVehicles, findFuelForVehicles, findRecordsForUnsupported } from "../models/faltantes.model.js";
 import { groupMancatosByRecord } from "../models/mancato.model.js";
@@ -75,6 +76,8 @@ export const attachFaltantes = async (records) => {
     };
     record.faltantesDay = record.vehicleId ? (days.get(dayKey(record.vehicleId, romeDay(record.fechaServicio))) ?? null) : null;
   }
+  // Con lo que falta subir ya calculado, se estima el costo de los peajes de los sentidos sin comprobante (respaldo).
+  await attachPeajesEstimados(records);
   return records;
 };
 

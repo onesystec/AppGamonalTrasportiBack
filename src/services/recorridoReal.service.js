@@ -7,7 +7,8 @@ import { AppError } from "../utils/AppError.js";
 import { canAccessRecordArea } from "../utils/areaAccess.js";
 import { compareTracks, evaluateReasons, routeCrossesPolygon, toLineString } from "../utils/trackCompare.js";
 import { findOnesystecVehicleIdByPlate, getVehiclePositions, isOnesystecConfigured } from "./onesystec.service.js";
-import { peajeLabel, peajesEnRuta } from "./peajes.service.js";
+import { agruparPagos, pagoCompacto, peajeLabel, peajesEnRuta } from "./peajes.service.js";
+import { guardarPeajesRuta, partirIdaVuelta } from "./peajesEstimados.service.js";
 import { getCircuitMapData } from "./rutaEstimada.service.js";
 
 // Recorrido real de un servicio (GPS de OneSystec) comparado con la ruta planificada: cuanto se desvio, tramos fuera de ruta, km de mas, peajes
@@ -113,10 +114,21 @@ export const computeRecorrido = async (recordId, { plan: planOverride } = {}) =>
   if (!comparison) return guardar(sinDatos("Hay muy pocos puntos del GPS para comparar el recorrido."));
 
   // Peajes: los que cruzo de verdad contra los que el plan preveia.
+  const lineaReal = toLineString(comparison.linea);
   const [reales, previstos] = await Promise.all([
-    peajesEnRuta(toLineString(comparison.linea), { radiusM: 90 }),
+    peajesEnRuta(lineaReal, { radiusM: 90, conOrden: true }),
     peajesEnRuta({ coordinates: plan.coords }),
   ]);
+  // Respaldo del costo de los peajes: los que cruzo de verdad el vehiculo, partidos en ida y vuelta. Se guarda en el servicio principal (el que tiene
+  // el circuito), porque en un viaje compactado el GPS cubre todo el viaje.
+  if (!record.compactadoId || record.circuito) {
+    const { ida, vuelta } = partirIdaVuelta(reales, lineaReal.coordinates, plan.finalStop);
+    await guardarPeajesRuta(record.id, {
+      fuente: "GPS",
+      ida: agruparPagos(ida.map(({ orden, ...p }) => p)).map(pagoCompacto),
+      vuelta: agruparPagos(vuelta.map(({ orden, ...p }) => p)).map(pagoCompacto),
+    });
+  }
   const previstosIds = new Set(previstos.map((p) => p.id));
   const realesIds = new Set(reales.map((p) => p.id));
   const noPrevistos = reales.filter((p) => !previstosIds.has(p.id));

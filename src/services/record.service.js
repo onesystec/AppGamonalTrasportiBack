@@ -326,8 +326,15 @@ const toTollSummary = (record) => {
   const mancatosCount = items ? items.length : (record.mancatoCount ?? 0);
   const mancatosTotal = items ? items.reduce((sum, m) => sum + Number(m.costo), 0) : (record.mancatoSum ?? 0);
   const manual = record.peajes ?? null;
-  const { fuente, total } = effectiveTolls({ manual, mancatosTotal, mancatosCount });
-  return { fuente, total, manual, mancatos: { count: mancatosCount, total: Math.round(mancatosTotal * 100) / 100 } };
+  const { fuente, total, estimado } = effectiveTolls({ manual, mancatosTotal, mancatosCount, estimado: record.peajesEstimadoEur ?? 0 });
+  return {
+    fuente,
+    total,
+    manual,
+    mancatos: { count: mancatosCount, total: Math.round(mancatosTotal * 100) / 100 },
+    // Respaldo cuando el chofer no subio los mancatos de algun sentido: lo que costarian los peajes por los que paso (ver peajesEstimados.service.js).
+    estimado: record.peajesEstimado ? { total: estimado, fuente: record.peajesEstimado.fuente, tramos: record.peajesEstimado.tramos } : null,
+  };
 };
 
 // Suma y cantidad de comprobantes de combustible y de peajes (mancatos) por servicio para los listados (sin traer

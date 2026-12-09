@@ -10,6 +10,9 @@ import { buildPresenciasWorkbook, presenciasFileName } from "../services/presenc
 import { setKmhPagoForActor, setPagoAparteForActor } from "../services/velocidadPago.service.js";
 import { getTarifasKm, setTarifasKm } from "../services/tarifas.service.js";
 import { getCostosEstimados, setCostosEstimados } from "../services/costosEstimados.service.js";
+import { invalidarTarifario, getTarifario } from "../services/peajesEstimados.service.js";
+import { estadoRecalculoPeajes, iniciarRecalculoPeajes } from "../services/peajesBackfill.service.js";
+import { tarifasParaMostrar } from "../utils/peajeTarifasOficiales.js";
 import { getCategoriasPagoForActor, setCategoriaPagoForActor } from "../services/categoriaPago.service.js";
 import { sharedForOffice } from "../utils/responseCache.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -86,4 +89,25 @@ export const getCostos = asyncHandler(async (req, res) => {
 
 export const putCostos = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: { costos: await setCostosEstimados(req.body) } });
+});
+
+// Tarifario aproximado de peajes (aprendido de los mancatos) y el estado del recalculo de los peajes de los servicios.
+export const getPeajesTarifario = asyncHandler(async (req, res) => {
+  if (req.query.refrescar === "1") invalidarTarifario();
+  const t = await getTarifario();
+  const tramos = Object.values(t.pares)
+    .map((p) => ({ k: p.k, tramo: p.h ? `${p.d} → ${p.h}` : p.d, operador: p.op, tipo: p.tp, n: p.n, prom: p.prom, mediana: p.mediana, min: p.min, max: p.max }))
+    .sort((a, b) => b.n - a.n || b.prom - a.prom);
+  res.status(200).json({
+    success: true,
+    data: { generadoAt: t.generadoAt, observaciones: t.observaciones, usadas: t.usadas, eurKm: t.eurKm, unico: t.unico, porPago: t.porPago, tramos, oficiales: tarifasParaMostrar(), recalculo: estadoRecalculoPeajes() },
+  });
+});
+
+export const postRecalcularPeajes = asyncHandler(async (req, res) => {
+  res.status(202).json({ success: true, data: { recalculo: await iniciarRecalculoPeajes({ gps: req.body?.gps !== false }) } });
+});
+
+export const getRecalculoPeajes = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: { recalculo: estadoRecalculoPeajes() } });
 });

@@ -650,6 +650,10 @@ model Record {
   // dependen de la declaracion "sin peaje" (carreteras libres, mas largas) y solo sirven para comparar el recorrido con el GPS.
   circuitoKmBase      Float?
   circuitoMinBase     Float?
+  // Peajes (pagos de caseta) por los que pasa el servicio, para estimar su costo cuando el chofer no subio los comprobantes: { fuente: "GPS" |
+  // "RUTA", ida: [pago], vuelta: [pago], at }. "GPS" sale del recorrido real del vehiculo; "RUTA" del circuito planificado (vehiculos sin GPS). Cada
+  // pago es { k, tp, d, h, op, a, b }. Se guarda en el servicio principal, junto al circuito. Ver peajesEstimados.service.js.
+  peajesRuta          Json?
   // Retiro del paquete cuando se hace antes de salir a entregarlo (viernes retiro, lunes entrega): informativo. Las horas, el
   // dia del servicio y los peajes cuentan desde fechaRetiro, que es la salida a entregar.
   retiroPaqueteAt     DateTime?

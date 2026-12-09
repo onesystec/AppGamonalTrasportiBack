@@ -1,6 +1,6 @@
 import { FINANCE_ROLES } from "../utils/financeAccess.js";
 import { Router } from "express";
-import { getCategoriasPago, getCostos, getTarifas, gastosServicios, pagoAparte, pagoServicios, pagos, presencias, putCategoriaPago, putCostos, putTarifas, rankingKm, resumen, velocidadPago } from "../controllers/finanzas.controller.js";
+import { getCategoriasPago, getCostos, getPeajesTarifario, getRecalculoPeajes, postRecalcularPeajes, getTarifas, gastosServicios, pagoAparte, pagoServicios, pagos, presencias, putCategoriaPago, putCostos, putTarifas, rankingKm, resumen, velocidadPago } from "../controllers/finanzas.controller.js";
 import { authenticate } from "../middlewares/authenticate.js";
 import { authorize } from "../middlewares/authorize.js";
 import { validate } from "../middlewares/validate.js";
@@ -27,6 +27,10 @@ router.put("/tarifas-km", authorize("OWNER", "RRHH"), validate(tarifasKmSchema),
 
 // Costos que el Resumen estima (Area C pagada y precio del litro): los ve la oficina y los cambia el Admin.
 router.get("/costos-estimados", authorize(...FINANCE_ROLES), getCostos);
+// Tarifario aproximado de peajes y recalculo de los peajes de cada servicio (respaldo cuando el chofer no sube los mancatos).
+router.get("/peajes-tarifario", authorize(...FINANCE_ROLES), getPeajesTarifario);
+router.get("/peajes-estimados/estado", authorize(...FINANCE_ROLES), getRecalculoPeajes);
+router.post("/peajes-estimados/recalcular", authorize("OWNER", "RRHH"), postRecalcularPeajes);
 router.put("/costos-estimados", authorize("OWNER", "RRHH"), validate(costosEstimadosSchema), putCostos);
 
 export default router;
