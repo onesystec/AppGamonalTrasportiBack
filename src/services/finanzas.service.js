@@ -27,7 +27,7 @@ import { approvedByDriverForMonth, approvedListForMonth } from "./trabajoAdicion
 import { ensureKmhPago, kmhPagoFor, kmhPagoInfo, pagoAparteFor, VELOCIDADES_PAGO } from "./velocidadPago.service.js";
 import { actorAreaKeys } from "../utils/areaAccess.js";
 import { findEntriesInRange } from "../models/areaCEntry.model.js";
-import { estimarCombustible, getCostosEstimados } from "./costosEstimados.service.js";
+import { consumoMedioL100, estimarCombustible, getCostosEstimados } from "./costosEstimados.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_LABELS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -999,9 +999,10 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
       items: records.map((r) => {
         const pay = payOf(r, viajes);
         // Combustible aproximado: los km que se pagan (un viaje compactado cuenta una sola vez) x el consumo medio de la categoria del vehiculo x el precio del litro de su combustible (benzina o diesel).
+        const kmCombustible = pay.incluidoEnViaje ? 0 : kmOfPay(r, pay);
         const fuel = pay.incluidoEnViaje
           ? { litros: 0, costo: 0 }
-          : estimarCombustible({ km: kmOfPay(r, pay), categoria: r.vehicle?.categoria, combustible: r.vehicle?.combustible, costos });
+          : estimarCombustible({ km: kmCombustible, categoria: r.vehicle?.categoria, combustible: r.vehicle?.combustible, costos });
         return {
           id: r.id,
           total: pay.total,
@@ -1009,9 +1010,22 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
           base: pay.pagoBase,
           espera: pay.pagoEspera,
           reperibilidad: pay.pagoReperibilidad,
-          // null = no se pudo estimar (vehiculo sin categoria o sin combustible cargado, o servicio sin km); un servicio que va dentro del viaje de otro no suma (ya lo cuenta el principal).
+          // Con que se calcularon (para explicarlo en el detalle del Resumen): km pagados, franja (dia/noche), si es un servicio corto que se paga por tiempo de ruta
+          // (y las horas), horas de espera aprobadas y pendientes, y el tipo de reperibilidad.
+          km: pay.km,
+          franja: pay.franja,
+          tiempoRuta: pay.tiempoRuta,
+          horasManejo: pay.horasManejo,
+          esperaHoras: pay.esperaHoras,
+          esperaPendienteHoras: pay.esperaPendienteHoras,
+          reperibilidadTipo: pay.reperibilidad,
+          incluidoEnViaje: Boolean(pay.incluidoEnViaje),
+          // Combustible: null = no se pudo estimar (vehiculo sin categoria o sin combustible cargado, o servicio sin km); un servicio que va dentro del viaje de otro no suma (ya lo cuenta el principal).
           combustible: fuel ? round2(fuel.costo) : null,
           litros: fuel ? round2(fuel.litros) : null,
+          kmCombustible: round2(kmCombustible),
+          consumoL100: consumoMedioL100(r.vehicle?.categoria),
+          combustibleTipo: r.vehicle?.combustible ?? null,
         };
       }),
       adicionales: round2(adicionales),
@@ -1034,6 +1048,26 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
     adicionales: Object.fromEntries(resultados.map((r) => [r.month, r.adicionales])),
     areaC,
     costos,
+    // Tarifa de cada mes (para explicar el calculo de cada pieza del pago).
+    tarifas: Object.fromEntries(
+      meses.map((m) => {
+        const t = tariffForMonth(m);
+        return [
+          m,
+          {
+            pagoPorKm: Boolean(t.pagoPorKm),
+            kmBloque: t.kmBloque,
+            kmBloqueDiaEur: t.kmBloqueDiaEur,
+            kmBloqueNocheEur: t.kmBloqueNocheEur,
+            horaDiaEur: t.horaDiaEur,
+            horaNocheEur: t.horaNocheEur,
+            esperaHoraEur: t.esperaHoraEur,
+            reperibilidadEur: t.reperibilidad?.extraEur ?? null,
+            tiempoRutaHastaKm: t.tiempoRutaHastaKm ?? null,
+          },
+        ];
+      })
+    ),
   };
 };
 

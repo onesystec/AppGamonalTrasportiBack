@@ -107,6 +107,24 @@ describe("Costos estimados del Resumen (base local)", { skip: !dbOk && "falta GA
     assert.ok(Math.abs(item.total - (item.base + item.espera + item.reperibilidad)) < 0.02, `total ${item.total} = base + espera + reperibilidad`);
   });
 
+  test("cada servicio trae con que se calculo su pago y su combustible, y la respuesta trae la tarifa del mes", async () => {
+    const r = await api("GET", "/finanzas/pago-servicios?desde=2026-11&hasta=2026-11", { token: tokens.owner });
+    const { items, tarifas } = r.body.data.pagoServicios;
+    const item = items.find((i) => i.id === ids.rConCategoria);
+    assert.equal(item.km, 100);
+    assert.ok(["DIA", "NOCHE"].includes(item.franja));
+    assert.equal(item.kmCombustible, 100);
+    assert.equal(item.consumoL100, 8.25);
+    assert.equal(item.combustibleTipo, "BENZINA");
+    assert.ok(Math.abs(item.base - (item.tiempoRuta ? item.horasManejo * (item.franja === "DIA" ? tarifas["2026-11"].horaDiaEur : tarifas["2026-11"].horaNocheEur) : (item.km / tarifas["2026-11"].kmBloque) * (item.franja === "DIA" ? tarifas["2026-11"].kmBloqueDiaEur : tarifas["2026-11"].kmBloqueNocheEur))) < 0.02, "el pago de km sale de la tarifa que se informa");
+    assert.equal(item.esperaHoras > 0 ? Math.round((item.espera / item.esperaHoras) * 100) / 100 : 0, tarifas["2026-11"].esperaHoraEur);
+    const sinCat = items.find((i) => i.id === ids.rSinCategoria);
+    assert.equal(sinCat.consumoL100, null);
+    const sinComb = items.find((i) => i.id === ids.rSinCombustible);
+    assert.equal(sinComb.combustibleTipo, null);
+    assert.ok(sinComb.consumoL100 > 0);
+  });
+
   test("combustible aproximado por servicio con el precio de su combustible; sin categoria o sin combustible no se estima", async () => {
     const r = await api("GET", "/finanzas/pago-servicios?desde=2026-11&hasta=2026-11", { token: tokens.owner });
     const items = r.body.data.pagoServicios.items;
