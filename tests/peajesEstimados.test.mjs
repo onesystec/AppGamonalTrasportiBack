@@ -300,6 +300,22 @@ describe("Peajes estimados en la API (base local)", { skip: !dbOk && "falta GAMO
     assert.equal(anterior.peajes, 0);
   });
 
+  test("el dashboard (vista resumen) trae los peajes con el estimado, igual que el listado completo, sin exponer la ruta guardada", async () => {
+    // Era el motivo de que Costos operativos mostrara solo los mancatos: la vista resumen no estimaba.
+    const { status, body } = await api("GET", "/records?vista=resumen", { token: tokens.owner });
+    assert.equal(status, 200);
+    const por = Object.fromEntries(body.data.records.map((r) => [r.codigo, r]));
+    assert.equal(por["PE-SIN"].peajes, 13.25);
+    assert.equal(por["PE-SIN"].peajesDetalle.fuente, "ESTIMADO");
+    assert.equal(por["PE-SIN"].peajesDetalle.estimado.total, 13.25);
+    assert.equal(por["PE-IDA"].peajes, 14);
+    assert.equal(por["PE-MANUAL"].peajes, 7);
+    assert.equal(por["PE-SINRUTA"].peajes, 0);
+    assert.ok(!("peajesRuta" in por["PE-SIN"]));
+    // El mismo importe que el listado completo del mes.
+    assert.equal(por["PE-SIN"].peajes, (await servicio("PE-SIN")).peajes);
+  });
+
   test("el recalculo de peajes encuentra los servicios terminados desde la fecha de corte y dice cuales ya tienen ruta o GPS", async () => {
     // Era un 500 en produccion: "vehicleId: { not: null }" no es valido en un campo obligatorio y el boton nunca llego a funcionar.
     const { findServiciosParaPeajes } = await import("../src/models/peajesRuta.model.js");

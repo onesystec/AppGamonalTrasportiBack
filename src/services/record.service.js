@@ -509,6 +509,7 @@ const toFullResponse = (record) => {
 const toResumenResponse = (record) => {
   const { total } = computeTotals(record);
   const fuel = toFuelSummary(record);
+  const peajesDetalle = toTollSummary(record);
   return {
     id: record.id,
     estado: record.estado,
@@ -530,7 +531,8 @@ const toResumenResponse = (record) => {
     areaC: record.areaC,
     costoEspera: record.costoEspera,
     costoTraforoFrejusBrennero: record.costoTraforoFrejusBrennero,
-    peajes: toTollSummary(record).total,
+    peajes: peajesDetalle.total,
+    peajesDetalle,
     vignetta: record.vignetta,
     costoHotel: record.costoHotel,
     costoOtros: record.costoOtros,
@@ -825,8 +827,10 @@ export const searchRecordsForActor = async (actor, params) => {
 // Dashboard del Admin: solo OWNER/ADMIN (el chofer usa el listado normal, que ya es chico).
 export const listRecordsResumenForActor = async (actor, dateRange) => {
   if (!isPrivileged(actor)) return listRecordsForActor(actor, dateRange);
-  const records = await attachFuel(
-    await findRecordsResumen({ dateRange, spedizzioneFilter: listFilterForActor(actor) })
+  // Con attachFaltantes (peajes por tramo y viajes compactados) cada servicio lleva su peaje estimado, igual que en el listado completo: sin esto el
+  // dashboard (Costos operativos y ganancia) solo sumaba los mancatos y no el respaldo estimado.
+  const records = await attachFaltantes(
+    await attachFuel(await findRecordsResumen({ dateRange, spedizzioneFilter: listFilterForActor(actor) }))
   );
   return records.map(toResumenResponse);
 };

@@ -257,6 +257,13 @@ const RECORD_SELECT_RESUMEN = {
   costoOtros: true,
   pagoRecibido: true,
   costoCombustible: true,
+  // Para estimar los peajes de los sentidos sin mancato (ver attachFaltantes / peajesEstimados.service.js): la ruta guardada, lo declarado y el viaje compactado.
+  vehicleId: true,
+  peajesRuta: true,
+  sinPeajeIda: true,
+  sinPeajeVuelta: true,
+  compactadoId: true,
+  compactadoOrden: true,
 };
 
 export const findRecordsResumen = ({ dateRange, spedizzioneFilter } = {}) =>
