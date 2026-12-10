@@ -7,6 +7,7 @@ import { ensureKmhPago } from "./services/velocidadPago.service.js";
 import { convertirPendientesDirectos } from "./services/servicioDirecto.service.js";
 import { convertirSolicitudesConectadasPendientes } from "./services/collegamento.service.js";
 import { startHubSync } from "./services/hubSync.service.js";
+import { startPeajesAutomaticos } from "./services/peajesBackfill.service.js";
 import { logMemoryNow, startMemoryMonitor } from "./utils/memoryMonitor.js";
 import { startAreaCAvisos, startAutoEnCamino, startFaltantesReminder, startInformeDiario, startInformeSemanal, startKmGpsSync, startMemorandumReminders, startRetentionScheduler, startSeguimientoMonitor } from "./services/retentionScheduler.js";
 
@@ -28,6 +29,8 @@ startMemorandumReminders();
 startInformeSemanal();
 startInformeDiario();
 startHubSync();
+// Peajes de los servicios anteriores: se completan solos al arrancar y cada 6 horas (el boton del tarifario ya no es necesario).
+if (env.NODE_ENV === "production") startPeajesAutomaticos();
 // Solicitudes pendientes de empresas con servicios directos: pasan al Registro una vez al arrancar.
 setTimeout(() => void convertirPendientesDirectos().catch((err) => console.error("[servicio-directo] fallo la conversion:", err.message)), 20000);
 // Solicitudes de apps conectadas (App Piazza) que quedaron pendientes: pasan al Registro una vez al arrancar.

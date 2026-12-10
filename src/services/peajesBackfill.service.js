@@ -13,6 +13,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let job = null;
 
+// Que los peajes de los servicios anteriores no dependan de que alguien pulse el boton: al arrancar el servidor y cada pocas horas se completan los
+// servicios que todavia no tienen su ruta o su GPS calculados (y se reintentan los que fallaron, p. ej. por el servidor de rutas publico).
+const AUTO_PRIMERA_VEZ_MS = 3 * 60 * 1000;
+const AUTO_CADA_MS = 6 * 60 * 60 * 1000;
+
+export const startPeajesAutomaticos = () => {
+  const tick = () => void iniciarRecalculoPeajes().catch((err) => console.error("[peajes] fallo el calculo automatico:", err.message));
+  setTimeout(tick, AUTO_PRIMERA_VEZ_MS).unref();
+  setInterval(tick, AUTO_CADA_MS).unref();
+};
+
 export const estadoRecalculoPeajes = () => (job ? { ...job } : { enCurso: false });
 
 export const iniciarRecalculoPeajes = async ({ desde = FALTANTES_DESDE, gps = true } = {}) => {
@@ -31,7 +42,9 @@ export const iniciarRecalculoPeajes = async ({ desde = FALTANTES_DESDE, gps = tr
         }
         if (servicio.compactadoId) viajes.add(servicio.compactadoId);
         const faltaRuta = !servicio.tieneRuta;
-        const faltaGps = gps && servicio.recorridoEstado == null;
+        // El GPS falta si nunca se pidio, o si se pidio antes de que se guardaran los peajes que cruzo (el recorrido ya esta, pero la ruta que quedo es
+        // la planificada). Los viajes compactados guardan los peajes solo en su servicio principal: no se insiste con los demas.
+        const faltaGps = gps && (servicio.recorridoEstado == null || (!servicio.compactadoId && servicio.recorridoEstado !== "SIN_DATOS" && servicio.fuenteRuta !== "GPS"));
         if (!faltaRuta && !faltaGps) {
           actual.hechos += 1;
           continue;

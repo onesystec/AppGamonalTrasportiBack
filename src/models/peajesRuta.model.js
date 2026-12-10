@@ -18,8 +18,8 @@ export const findObservacionesTarifa = () =>
 export const findServiciosParaPeajes = ({ desde }) =>
   prisma.record
     .findMany({
-      where: { estado: { in: FALTANTES_ESTADOS }, fechaServicio: { gte: desde }, vehicleId: { not: null } },
+      where: { estado: { in: FALTANTES_ESTADOS }, fechaServicio: { gte: desde } },
       orderBy: { fechaServicio: "desc" },
       select: { id: true, codigo: true, compactadoId: true, recorridoEstado: true, peajesRuta: true },
     })
-    .then((rows) => rows.map(({ peajesRuta, ...row }) => ({ ...row, tieneRuta: peajesRuta != null })));
+    .then((rows) => rows.map(({ peajesRuta, ...row }) => ({ ...row, tieneRuta: peajesRuta != null, fuenteRuta: peajesRuta?.fuente ?? null })));

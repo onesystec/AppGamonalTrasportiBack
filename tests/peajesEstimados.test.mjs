@@ -300,6 +300,17 @@ describe("Peajes estimados en la API (base local)", { skip: !dbOk && "falta GAMO
     assert.equal(anterior.peajes, 0);
   });
 
+  test("el recalculo de peajes encuentra los servicios terminados desde la fecha de corte y dice cuales ya tienen ruta o GPS", async () => {
+    // Era un 500 en produccion: "vehicleId: { not: null }" no es valido en un campo obligatorio y el boton nunca llego a funcionar.
+    const { findServiciosParaPeajes } = await import("../src/models/peajesRuta.model.js");
+    const filas = await findServiciosParaPeajes({ desde: new Date("2026-10-01T00:00:00Z") });
+    const por = Object.fromEntries(filas.map((f) => [f.codigo, f]));
+    assert.equal(por["PE-OLD"], undefined);
+    assert.deepEqual([por["PE-SINRUTA"].tieneRuta, por["PE-SINRUTA"].fuenteRuta], [false, null]);
+    assert.deepEqual([por["PE-SIN"].tieneRuta, por["PE-SIN"].fuenteRuta], [true, "GPS"]);
+    assert.ok(!("peajesRuta" in por["PE-SIN"]));
+  });
+
   test("el tarifario aprendido se puede consultar", async () => {
     const { status, body } = await api("GET", "/finanzas/peajes-tarifario?refrescar=1", { token: tokens.owner });
     assert.equal(status, 200);
