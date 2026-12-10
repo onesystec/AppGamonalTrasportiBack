@@ -107,6 +107,7 @@ export const construirTarifario = (observaciones) => {
 // Precio aproximado de un pago de caseta: { eur, base, n, ... } donde base dice de donde sale (de mas a menos confiable):
 //   TRAMO       promedio de las veces que se vio ese mismo tramo (entrada -> salida) en avisos reales, n = cuantas veces
 //   OFICIAL     km entre las dos casetas x tarifa por km de su concesionaria (documento oficial; ver peajeTarifasOficiales.js), segun la clase del vehiculo
+//   FIJO        sistema abierto: tarifa fija por barrera de su concesionaria
 //   KM          km x precio por km aprendido de los avisos de esa concesionaria (cuando no hay tarifa oficial cargada)
 //   REFERENCIA  km x tarifa de Autostrade per l'Italia (concesionaria desconocida)
 //   UNICO       promedio de las barreras unicas / porticos (de la concesionaria, o el general)
@@ -116,13 +117,24 @@ export const precioPago = (pago, tarifario, clase = "A") => {
   const par = t.pares?.[pago.k];
   if (par && par.n >= MIN_OBS_TRAMO) return { eur: par.prom, base: "TRAMO", n: par.n };
 
+  // Sistemas abiertos (CAV, Napoli): tarifa fija por barrera, sin importar los km.
+  const reconocida = tarifaDePago(pago);
+  if (reconocida?.tarifa.fijo != null) {
+    const kmRecta = pago.a && pago.b ? haversineKm(pago.a, pago.b) : null;
+    const { fijo, fijoCorto } = reconocida.tarifa;
+    const eur = fijoCorto != null && kmRecta != null && kmRecta < 20 ? fijoCorto : fijo;
+    return { eur, base: "FIJO", n: 0, concesionaria: reconocida.tarifa.nombre, clase, verificado: reconocida.tarifa.verificado };
+  }
+
   if (pago.tp === "E") {
     const kmRecta = pago.a && pago.b ? haversineKm(pago.a, pago.b) : null;
     if (kmRecta && kmRecta > 0.8) {
       const km = kmRecta * FACTOR_AUTOPISTA;
-      const oficial = tarifaDePago(pago);
+      const oficial = reconocida;
       if (oficial) {
-        const rate = eurPorKm(oficial, clase);
+        // Entrada de una concesionaria y salida de otra: el viaje cruza las dos redes, se usa el promedio de sus tarifas.
+        const otra = pago.op2 ? tarifaDePago({ ...pago, op: pago.op2, a: pago.b }) : null;
+        const rate = otra ? (eurPorKm(oficial, clase) + eurPorKm(otra, clase)) / 2 : eurPorKm(oficial, clase);
         return { eur: round2(Math.max(MIN_EUR_PAGO, km * rate)), base: "OFICIAL", n: 0, km: round2(km), eurKm: rate, concesionaria: oficial.tarifa.nombre, clase, verificado: oficial.tarifa.verificado };
       }
       const aprendido = pago.op && t.eurKm?.ops?.[pago.op];

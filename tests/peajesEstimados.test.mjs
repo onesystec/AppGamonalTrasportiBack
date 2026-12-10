@@ -25,6 +25,7 @@ Object.assign(process.env, {
 const { effectiveTolls, tollCoverage } = await import("../src/utils/tollCost.js");
 const { construirTarifario, haversineKm, precioPago, promedioRobusto } = await import("../src/utils/peajeTarifa.js");
 const { partirIdaVuelta } = await import("../src/services/peajesEstimados.service.js");
+const { agruparPagos, pagoCompacto } = await import("../src/services/peajes.service.js");
 
 // Dos casetas de una misma autopista a ~ 90 km una de otra (Milano - Parma, aprox.).
 const milano = [45.4, 9.2];
@@ -94,6 +95,51 @@ describe("Peajes: reglas puras", () => {
     // Lo declarado de ese mismo tramo manda sobre la tarifa oficial.
     const t = construirTarifario([8, 9].map((c) => ({ pagos: [pago("BreBeMi")], costos: [c] })));
     assert.deepEqual(precioPago(pago("BreBeMi"), t), { eur: 8.5, base: "TRAMO", n: 2 });
+  });
+
+  test("las autopistas aproximadas se estiman por km y los sistemas abiertos por tarifa fija", () => {
+    const a = [45.5, 9.4];
+    const b = [45.0, 10.2];
+    const pago = (op, h = "B") => ({ k: `E:${op}`, tp: "E", d: "A", h, op, a, b });
+    const teem = precioPago(pago("TEEM"), null);
+    assert.deepEqual([teem.base, teem.verificado], ["OFICIAL", false]);
+    assert.ok(teem.eur > precioPago(pago("Autostrade per l'Italia"), null).eur * 2);
+    assert.deepEqual([precioPago(pago("Tangenziale di Napoli"), null).eur, precioPago(pago("Tangenziale di Napoli"), null).base], [1, "FIJO"]);
+    assert.equal(precioPago(pago("Salerno Pompei Napoli"), null, "B").eur, 2.25);
+    // Un pago de barrera unica de un sistema abierto tambien usa la tarifa fija.
+    assert.equal(precioPago({ k: "U:x", tp: "B", d: "Napoli Barra", h: null, op: "Salerno Pompei Napoli", a, b: null }, null).eur, 2.25);
+  });
+
+  test("las concesionarias con tabla oficial leida quedan cerca del peaje real de un tramo completo", () => {
+    const cerca = (op, a, b, real) => {
+      const r = precioPago({ k: `E:${op}`, tp: "E", d: "A", h: "B", op, a, b }, null);
+      assert.equal(r.base, "OFICIAL");
+      assert.ok(Math.abs(r.eur - real) / real < 0.15, `${op}: ${r.eur} vs ${real}`);
+      return r;
+    };
+    assert.equal(cerca("Autostrada Brescia Verona Vicenza Padova", [45.55, 10.28], [45.4, 11.95], 10.2).verificado, true);
+    assert.equal(cerca("Autovia Padana", [45.02, 9.67], [45.51, 10.19], 6.9).verificado, true);
+    assert.equal(cerca("SATAP", [45.04, 7.65], [45.47, 9.0], 17.5).verificado, true);
+    // Concessioni del Tirreno: la A10 (Liguria) tiene tarifa propia; la A12 de Toscana usa la referencia nacional.
+    cerca("Concessioni del Tirreno", [44.3, 8.5], [43.8, 7.6], 14.8);
+    assert.equal(precioPago({ k: "E:x", tp: "E", d: "Viareggio", h: "Pisa", op: "Concessioni del Tirreno", a: [43.89, 10.26], b: [43.7, 10.4] }, null).base, "REFERENCIA");
+  });
+
+  test("las casetas de concesionarias distintas se emparejan (ticket cerrado) salvo las de peaje fijo, y el pago se valua con el promedio de ambas tarifas", () => {
+    const caseta = (id, operador, lat, lng) => ({ id, nombre: id, operador, tipo: "CASELLO", lat, lng });
+    const [cruce, napoli] = agruparPagos([
+      caseta("Modena Nord", "Autostrade per l'Italia", 44.7, 10.9),
+      caseta("Trento", "Autostrada del Brennero", 46.1, 11.1),
+      caseta("Napoli Barra", "Salerno Pompei Napoli", 40.9, 14.3),
+    ]);
+    assert.deepEqual([cruce.tipo, cruce.operador, cruce.operador2], ["ENTRADA_SALIDA", "Autostrade per l'Italia", "Autostrada del Brennero"]);
+    assert.equal(napoli.tipo, "BARRERA_UNICA");
+    const mixto = precioPago(pagoCompacto(cruce), null);
+    const solo = (op) => precioPago({ ...pagoCompacto(cruce), op, op2: undefined }, null).eur;
+    assert.ok(mixto.eur > solo("Autostrada del Brennero") && mixto.eur < solo("Autostrade per l'Italia"), `${mixto.eur}`);
+    // Un sistema abierto no se empareja con una caseta de otra concesionaria.
+    const [uno, dos] = agruparPagos([caseta("Napoli Barra", "Salerno Pompei Napoli", 40.9, 14.3), caseta("Angri", "Autostrade per l'Italia", 40.7, 14.5)]);
+    assert.deepEqual([uno.tipo, dos.tipo], ["BARRERA_UNICA", "BARRERA_UNICA"]);
   });
 
   test("varios pagos con varios mancatos dan un promedio general, pero no se atribuyen a un tramo", () => {
