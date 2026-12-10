@@ -80,6 +80,42 @@ describe("Peajes: reglas puras", () => {
     assert.equal(precioPago(otroTramo, construirTarifario([])).base, "OFICIAL");
   });
 
+  test("un mancato disparatado no ensena el tarifario: una barrera de 190 EUR se descarta y el promedio general pide al menos 3 datos", () => {
+    const portico = (k, op = null) => ({ k, tp: "F", d: "Portico free-flow", h: null, op, a: [45.5, 9.1], b: null });
+    // El caso real de noviembre: un mancato de 190 EUR en una barrera (Terrazzano) llego a valer 190 EUR para cualquier portico.
+    const solo190 = construirTarifario([{ pagos: [portico("U:terrazzano", "Milano Serravalle - Milano Tangenziali")], costos: [190] }]);
+    assert.equal(solo190.descartadas, 1);
+    assert.equal(solo190.usadas, 0);
+    assert.equal(solo190.unico.global, null);
+    assert.equal(Object.keys(solo190.pares).length, 0);
+    // Un tramo entrada -> salida de ~4 km tampoco puede costar 190 EUR; uno largo con su tarifa normal si se aprende.
+    const corto = { k: "E:corto", tp: "E", d: "A", h: "B", op: "autostrade", a: [45.4, 9.2], b: [45.43, 9.23] };
+    assert.equal(construirTarifario([{ pagos: [corto], costos: [190] }]).descartadas, 1);
+    assert.equal(construirTarifario([{ pagos: [pagoMP], costos: [9.5] }]).descartadas, 0);
+    // Con 1 o 2 datos buenos tampoco se usa el promedio general; con 3 si.
+    const dos = construirTarifario([3, 4].map((c, i) => ({ pagos: [portico(`U:${i}`)], costos: [c] })));
+    assert.equal(dos.unico.global, null);
+    const tres = construirTarifario([3, 4, 5].map((c, i) => ({ pagos: [portico(`U:${i}`)], costos: [c] })));
+    assert.deepEqual([tres.unico.global.n, tres.unico.global.v], [3, 4]);
+    // Un aviso por pago del grupo (varios pagos y varios mancatos) tambien se filtra.
+    const grupo = construirTarifario([{ pagos: [pagoMP, pagoLiscate], costos: [100, 120] }]);
+    assert.equal(grupo.descartadas, 1);
+  });
+
+  test("una caseta suelta o un portico de una concesionaria conocida vale ~30 km de su tarifa; sin concesionaria, el valor por defecto; lo aprendido manda", () => {
+    const suelta = (op, k = "U:s") => ({ k, tp: "B", d: "Caseta", h: null, op, a: [45.5, 9.5], b: null });
+    const aspi = precioPago(suelta("Autostrade per l'Italia"), null);
+    assert.deepEqual([aspi.base, aspi.eur, aspi.km], ["TIPICO", Math.round(30 * 0.07869 * 100) / 100 < 1 ? 1 : Math.round(30 * 0.07869 * 100) / 100, 30]);
+    const brebemi = precioPago(suelta("BreBeMi"), null);
+    assert.deepEqual([brebemi.base, brebemi.eur], ["TIPICO", Math.round(30 * 0.22837 * 100) / 100]);
+    assert.ok(precioPago(suelta("BreBeMi"), null, "B").eur > brebemi.eur);
+    assert.equal(precioPago(suelta(null), null).base, "DEFECTO");
+    assert.equal(precioPago(suelta(null), null).eur, 6);
+    // Una barrera con precio propio aprendido (3 avisos o mas) manda sobre el tipico.
+    const t = construirTarifario([2, 3, 4].map((c, i) => ({ pagos: [suelta("Autostrade per l'Italia", `U:${i}`)], costos: [c] })));
+    assert.deepEqual([precioPago(suelta("Autostrade per l'Italia", "U:otra"), t).base, precioPago(suelta("Autostrade per l'Italia", "U:otra"), t).eur], ["UNICO", 3]);
+  });
+
   test("cada autopista tiene su precio por km: Brebemi cuesta mas que Serravalle, y la clase B mas que la A", () => {
     const a = [45.4655, 9.4254];
     const b = [45.5453, 10.1146];
@@ -143,10 +179,14 @@ describe("Peajes: reglas puras", () => {
   });
 
   test("varios pagos con varios mancatos dan un promedio general, pero no se atribuyen a un tramo", () => {
-    const t = construirTarifario([{ pagos: [pagoMP, pagoLiscate], costos: [10, 4] }]);
+    const grupo = (costos) => ({ pagos: [pagoMP, pagoLiscate], costos });
+    const t = construirTarifario([[10, 4], [8, 4], [9, 5]].map(grupo));
     assert.deepEqual(Object.keys(t.pares), []);
-    assert.equal(t.porPago.v, 7);
-    assert.equal(precioPago(pagoLiscate, t).eur, 7);
+    assert.equal(t.porPago.n, 3);
+    assert.equal(Math.round(t.porPago.v * 100) / 100, 6.67);
+    assert.equal(precioPago(pagoLiscate, t).eur, 6.67);
+    // Con menos de 3 avisos el promedio todavia no es confiable.
+    assert.equal(construirTarifario([grupo([10, 4])]).porPago, null);
   });
 
   test("los peajes cruzados por el GPS se parten en ida y vuelta en la ultima parada", () => {
