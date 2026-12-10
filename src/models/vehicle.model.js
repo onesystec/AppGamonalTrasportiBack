@@ -1,8 +1,9 @@
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 
-// La ficha interna "Sin asignar" no es un vehiculo real: no sale en las listas ni para elegir.
-const SOLO_REALES = { NOT: { targa: SIN_ASIGNAR_TARGA } };
+// La ficha interna "Sin asignar" no es un vehiculo real: no sale en las listas ni para elegir. Tampoco los archivados (ya no estan
+// en la flota de GMNL): siguen en la base para que sus servicios, km y costos cuenten en las estadisticas.
+const SOLO_REALES = { NOT: { targa: SIN_ASIGNAR_TARGA }, archivado: false };
 
 export const createVehicle = (data) => prisma.vehiculo.create({ data });
 

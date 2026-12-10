@@ -80,7 +80,7 @@ export const getVencimientosForActor = async (actor) => {
           orderBy: [{ apellido: "asc" }, { nombre: "asc" }],
         }),
         prisma.vehiculo.findMany({
-          where: { estado: { not: "FUERA_DE_SERVICIO" }, ...grupoWhere },
+          where: { estado: { not: "FUERA_DE_SERVICIO" }, archivado: false, ...grupoWhere },
           select: {
             id: true,
             targa: true,

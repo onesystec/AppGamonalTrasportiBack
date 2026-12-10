@@ -55,6 +55,8 @@ const envSchema = z.object({
   // Clave de lectura del hub para la sincronizacion (GMNL_API_KEYS_TRASPORTI). Si falta se usa HUB_API_KEY, pero esa suele ser la clave general
   // del GPS y el hub solo acepta la de la app en /api/v1/apps/trasporti/*; por eso se recomienda una variable aparte.
   HUB_SYNC_KEY: z.string().optional(),
+  // Con "1" (ademas de HUB_SYNC=1) tambien se actualizan nombre, apellido y telefono de las cuentas desde el hub. Sin esto, solo la flota.
+  HUB_SYNC_PERSONAS: z.string().optional(),
   // Vista de solo lectura dentro de GMNL (POST /api/auth/gmnl, ver utils/gmnlVista.js). Si falta, se aceptan pases firmados
   // con las claves del hub (HUB_WEBHOOK_KEY, HUB_EVENTS_KEY, HUB_SYNC_KEY). Sin ninguna, ese endpoint responde 401.
   GMNL_VISTA_KEY: z.string().optional(),

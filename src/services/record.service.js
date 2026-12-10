@@ -113,7 +113,7 @@ export const assertChoferConfirmado = (actor, record) => {
 export const estadoAceptacionInicial = (driver) =>
   driver?.cargo === "CHOFER" && driver.correoElectronico !== SIN_ASIGNAR_CORREO ? "PENDIENTE" : null;
 
-const flotaDisponible = { estado: "DISPONIBLE", targa: { not: SIN_ASIGNAR_TARGA } };
+const flotaDisponible = { estado: "DISPONIBLE", archivado: false, targa: { not: SIN_ASIGNAR_TARGA } };
 
 const cargaAsignacionChofer = async (actor, id) => {
   const record = await findRecordById(id);

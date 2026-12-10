@@ -36,6 +36,9 @@ import { authenticate } from "../middlewares/authenticate.js";
 import { authorize } from "../middlewares/authorize.js";
 import { validate } from "../middlewares/validate.js";
 import { vehicleUpload } from "../middlewares/vehicleUpload.js";
+import { hubSyncActivo, simularFlota, sincronizarConHub } from "../services/hubSync.service.js";
+import { AppError } from "../utils/AppError.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
 import {
   createVehicleSchema,
   etaToDestinationSchema,
@@ -67,6 +70,21 @@ router.get("/", list);
 // las dudas (mismo criterio que "/pending"/"/search" en record.routes.js).
 // Posicion en vivo de toda la flota: solo oficina.
 router.get("/live-positions", authorize("OWNER", "ADMIN"), listLivePositions);
+// Flota desde GMNL Logistic (ver hubSync.service.js): GET = que haria la sincronizacion ahora, sin cambiar nada (sirve con HUB_SYNC
+// apagado, solo hace falta HUB_URL y la clave); POST = sincronizar ya (solo con HUB_SYNC=1).
+router.get("/hub-sync", authorize("OWNER", "ADMIN"), asyncHandler(async (_req, res) => {
+  try {
+    res.status(200).json({ success: true, data: await simularFlota() });
+  } catch (e) {
+    throw new AppError(`No se pudo leer la flota de GMNL: ${e.message}`, 502);
+  }
+}));
+router.post("/hub-sync", authorize("OWNER", "ADMIN"), asyncHandler(async (_req, res) => {
+  if (!hubSyncActivo()) throw new AppError("La sincronizacion con GMNL esta apagada (HUB_SYNC=1)", 409);
+  const r = await sincronizarConHub({ forzar: true });
+  if (!r) throw new AppError("No se pudo sincronizar con GMNL: revisa los registros del servidor", 502);
+  res.status(200).json({ success: true, data: r });
+}));
 // De quien es cada vehiculo ahora (el servicio actual y su chofer), para el Mapa.
 router.get("/servicios-actuales", authorize("OWNER", "ADMIN"), listCurrentServices);
 // Monitoreo de uso/costos de Velocity Fleet: solo OWNER/ADMIN (info interna, no un

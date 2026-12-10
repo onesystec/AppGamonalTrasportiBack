@@ -93,7 +93,7 @@ export const contextoVehiculo = async (actor) => {
   const [history, vehicles] = await Promise.all([
     readEvents(prisma, new Date()),
     prisma.vehiculo.findMany({
-      where: { estado: "DISPONIBLE", targa: { not: SIN_ASIGNAR_TARGA } },
+      where: { estado: "DISPONIBLE", archivado: false, targa: { not: SIN_ASIGNAR_TARGA } },
       orderBy: { targa: "asc" },
       select: { id: true, ...vehicleSelect },
     }),
@@ -120,7 +120,7 @@ export const declararVehiculo = async (actor, { vehicleId, continuar }) => {
       return await prisma.$transaction(async (db) => {
         const fecha = new Date();
         const vehicle = vehicleId && await db.vehiculo.findFirst({
-          where: { id: vehicleId, estado: "DISPONIBLE", targa: { not: SIN_ASIGNAR_TARGA } },
+          where: { id: vehicleId, estado: "DISPONIBLE", archivado: false, targa: { not: SIN_ASIGNAR_TARGA } },
           select: vehicleSelect,
         });
         if (vehicleId && !vehicle) throw new AppError("El vehículo ya no está disponible", 409);

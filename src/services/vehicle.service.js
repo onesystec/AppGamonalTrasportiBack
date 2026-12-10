@@ -56,6 +56,11 @@ import { compressImage } from "../utils/imageProcessor.js";
 import { pointInPolygon } from "../utils/pointInPolygon.js";
 import { AppError } from "../utils/AppError.js";
 import { romeDay } from "../utils/romeTime.js";
+import { camposDelHubCambiados, flotaDesdeHub } from "../utils/hubSync.js";
+
+// GMNL Logistic es la fuente principal de la flota cuando la sincronizacion esta encendida (HUB_SYNC=1, ver hubSync.service.js).
+const flotaEnGmnl = () => flotaDesdeHub(env);
+const EN_GMNL = "Los vehiculos se gestionan en GMNL Logistic";
 
 const FILE_FIELDS = ["imagen", "libreto", "assicurazione"];
 
@@ -108,6 +113,9 @@ const toResponse = async (vehicle) => ({
   autorizadoAreaC: vehicle.autorizadoAreaC,
   mostrarEnMapa: vehicle.mostrarEnMapa,
   empresa: vehicle.empresa,
+  // Enlazado con GMNL Logistic: con la sincronizacion encendida, matricula, modelo, estado, empresa y vencimientos se editan alli.
+  hubId: vehicle.hubId ?? null,
+  gestionadoEnGmnl: vehicle.hubId != null && flotaEnGmnl(),
   createdAt: vehicle.createdAt,
   updatedAt: vehicle.updatedAt,
   // Solo viene cuando la consulta incluyo los choferes (lista de vehiculos).
@@ -120,6 +128,7 @@ const toResponse = async (vehicle) => ({
 });
 
 export const createVehicleRecordForActor = async (data, files) => {
+  if (flotaEnGmnl()) throw new AppError(`${EN_GMNL}: crealo alli y aparecera aqui solo.`, 409);
   const id = randomUUID();
 
   const [imagenKey, libretoKey, assicurazioneKey] = await Promise.all(
@@ -183,6 +192,10 @@ export const updateVehicleForActor = async (id, data, files) => {
   const vehicle = await findVehicleById(id);
   if (!vehicle) {
     throw new AppError("Vehiculo no encontrado", 404);
+  }
+  if (flotaEnGmnl() && vehicle.hubId != null) {
+    const bloqueados = camposDelHubCambiados(vehicle, data);
+    if (bloqueados.length) throw new AppError(`${EN_GMNL}: ${bloqueados.join(", ")} se cambian alli.`, 409, Object.fromEntries(bloqueados.map((c) => [c, ["Se edita en GMNL Logistic"]])));
   }
 
   const payload = { ...data };
@@ -327,7 +340,7 @@ const getVehiclesForPositionLookup = async () => {
 // Se llama al crear/editar/borrar un vehiculo (targa incluida) para que ese cambio se
 // vea de inmediato en el cruce con Velocity Fleet, en vez de esperar hasta 5 min a que
 // venza el cache solo.
-const invalidateVehiclesCache = () => {
+export const invalidateVehiclesCache = () => {
   cachedVehicles = null;
 };
 
@@ -560,6 +573,7 @@ export const runAreaCMonitor = async () => {
 // apagado justo ahora, no aparece esta vez, pero se importa solo la proxima vez que
 // este encendido y se vuelva a correr esto.
 export const syncVehiclesFromVelocityFleetForActor = async () => {
+  if (flotaEnGmnl()) throw new AppError(`${EN_GMNL}: los vehiculos nuevos se crean alli.`, 409);
   let positions = [];
   let velocityError = null;
   try {
@@ -789,6 +803,7 @@ export const deleteVehicleForActor = async (id) => {
   if (!vehicle) {
     throw new AppError("Vehiculo no encontrado", 404);
   }
+  if (flotaEnGmnl() && vehicle.hubId != null) throw new AppError(`${EN_GMNL}: dalo de baja alli (aqui queda archivado, sin perder sus servicios).`, 409);
 
   const keysToDelete = [vehicle.imagenKey, vehicle.libretoKey, vehicle.assicurazioneKey].filter(Boolean);
   await Promise.all(keysToDelete.map(deleteObject));

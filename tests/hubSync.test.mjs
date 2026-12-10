@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hubAppUrl, hubSyncEnabled, planVehicles, planWorkers } from "../src/utils/hubSync.js";
+import { camposDelHubCambiados, flotaDesdeHub, hubAppUrl, hubSyncEnabled, planFlota, planWorkers } from "../src/utils/hubSync.js";
 
 test("la sincronizacion solo corre con HUB_SYNC=1, HUB_URL y clave", () => {
   assert.equal(hubSyncEnabled(undefined, "https://h", "k"), false);
@@ -27,13 +27,106 @@ test("personas: valores vacios del hub no borran nada", () => {
   assert.deepEqual(planWorkers(users, [{ nombre: "", apellidos: "", telefono: "", email: "a@x.it" }]).cambios, []);
 });
 
-test("vehiculos: enlaza por targa y no pisa un modelo que ya contiene el del hub", () => {
-  const vs = [{ id: "v1", targa: "AB123CD", modelo: "Fiat Ducato" }, { id: "v2", targa: "ZZ999ZZ", modelo: "Sprinter" }];
-  const { cambios, sinVehiculo } = planVehicles(vs, [
-    { targa: "ab 123 cd", marca: "Fiat", modelo: "Ducato" },
-    { targa: "ZZ999ZZ", marca: "Mercedes", modelo: "Vito" },
-    { targa: "NN000NN", marca: "X", modelo: "Y" },
+const d = (s) => new Date(`${s}T00:00:00.000Z`);
+const aqui = (o) => ({ combustible: null, poliza: null, rTecnica: null, estado: "DISPONIBLE", empresa: "GAMONAL", hubId: null, archivado: false, ...o });
+const hub = (o) => ({ activo: true, estado: "activo", empresa: "INDIVIDUAL", placaPendiente: false, vencimientos: { seguro: null, revision: null }, ...o });
+
+test("flota: el interruptor necesita HUB_SYNC=1, la direccion y una clave", () => {
+  assert.equal(flotaDesdeHub({ HUB_SYNC: "1", HUB_URL: "https://h", HUB_SYNC_KEY: "k" }), true);
+  assert.equal(flotaDesdeHub({ HUB_SYNC: "1", HUB_URL: "https://h", HUB_API_KEY: "k" }), true);
+  assert.equal(flotaDesdeHub({ HUB_URL: "https://h", HUB_SYNC_KEY: "k" }), false);
+});
+
+test("flota: enlaza por matricula la primera vez y el hub manda en modelo, estado, empresa y vencimientos", () => {
+  const p = planFlota([aqui({ id: "v1", targa: "FM342HY", modelo: "FORD - TRANSIT CONNET", estado: "DISPONIBLE" })], [
+    hub({ id: 21, targa: "FM342HY", marca: "FORD", modelo: "TRANSIT", estado: "fuera_servicio", empresa: "PIAZZA", vencimientos: { seguro: "2026-10-27", revision: "2027-11-30" } }),
   ]);
-  assert.deepEqual(cambios, [{ id: "v2", data: { modelo: "Mercedes Vito" } }]);
-  assert.deepEqual(sinVehiculo, ["NN000NN"]);
+  assert.deepEqual(p.crear, []);
+  assert.equal(p.actualizar.length, 1);
+  assert.deepEqual(p.actualizar[0].data, { hubId: 21, estado: "FUERA_DE_SERVICIO", empresa: "PIAZZA", poliza: d("2026-10-27"), rTecnica: d("2027-11-30") });
+});
+
+test("flota: el combustible de aqui no se pisa (cambiaria el costo de los servicios pasados), solo se completa si falta", () => {
+  const p = planFlota([aqui({ id: "v1", targa: "AA111AA", modelo: "Fiat Panda", combustible: "BENZINA", hubId: 1 }), aqui({ id: "v2", targa: "BB222BB", modelo: "Fiat Panda", hubId: 2 })], [
+    hub({ id: 1, targa: "AA111AA", marca: "FIAT", modelo: "PANDA", combustible: "diesel" }),
+    hub({ id: 2, targa: "BB222BB", marca: "FIAT", modelo: "PANDA", combustible: "diesel" }),
+  ]);
+  assert.deepEqual(p.actualizar, [{ id: "v2", targa: "BB222BB", data: { combustible: "DIESEL" }, campos: ["combustible"] }]);
+});
+
+test("flota: un modelo de aqui con mas detalle no se reemplaza, y los vacios del hub no borran nada", () => {
+  const p = planFlota([aqui({ id: "v1", targa: "CV627GV", modelo: "MERCEDES BENZ", poliza: d("2026-12-28"), hubId: 18 })], [
+    hub({ id: 18, targa: "CV627GV", marca: "MERCEDES", modelo: "", estado: "otro", empresa: "", vencimientos: { seguro: null, revision: null } }),
+  ]);
+  assert.deepEqual(p.actualizar, []);
+});
+
+test("flota: si el hub cambia la matricula, se renombra el mismo vehiculo (mismo id: no se pierden sus servicios)", () => {
+  const p = planFlota([aqui({ id: "v1", targa: "HE364YF", modelo: "ISUZU", hubId: 9 })], [hub({ id: 9, targa: "HE364YG", marca: "ISUZU", modelo: "" })]);
+  assert.deepEqual(p.actualizar[0].data, { targa: "HE364YG" });
+  assert.equal(p.actualizar[0].id, "v1");
+});
+
+test("flota: una placa pendiente del hub no se crea ni pisa una matricula real", () => {
+  const p = planFlota([aqui({ id: "v1", targa: "GZ992SA", modelo: "Peugeot", hubId: 13 })], [
+    hub({ id: 12, targa: "PEND-GA006", placaPendiente: true }),
+    hub({ id: 13, targa: "PEND-GA007", placaPendiente: true, marca: "PEUGEOT", modelo: "" }),
+  ]);
+  assert.deepEqual(p.crear, []);
+  assert.deepEqual(p.actualizar, []);
+  assert.equal(p.omitidos.length, 1);
+});
+
+test("flota: crea lo que falta (area Sin asignar, para completarla aqui) y no crea lo dado de baja", () => {
+  const p = planFlota([], [
+    hub({ id: 37, targa: "GX945GX", marca: "VOLKSWAGEN", modelo: "", estado: "prestamo", empresa: "PIAZZA", combustible: "diesel" }),
+    hub({ id: 50, targa: "ZZ000ZZ", activo: false, estado: "baja" }),
+    hub({ id: 51, targa: "YY000YY", marca: "", modelo: "", estado: "en_mecanica", vencimientos: { seguro: "2026-11-27", revision: null } }),
+  ]);
+  assert.deepEqual(p.crear.map((c) => c.targa), ["GX945GX", "YY000YY"]);
+  assert.deepEqual(p.crear[0].data, { targa: "GX945GX", hubId: 37, modelo: "VOLKSWAGEN", area: "SIN_ASIGNAR", estado: "DISPONIBLE", combustible: "DIESEL", empresa: "PIAZZA", poliza: null, rTecnica: null, mostrarEnMapa: true });
+  assert.equal(p.crear[1].data.modelo, "Por completar");
+  assert.equal(p.crear[1].data.estado, "EN_MANTENIMIENTO");
+  assert.deepEqual(p.crear[1].data.poliza, d("2026-11-27"));
+});
+
+test("flota: archiva (nunca borra) lo dado de baja o lo que ya no es de Express; lo nunca enlazado solo se informa", () => {
+  const locales = [
+    aqui({ id: "a", targa: "AA000AA", modelo: "X", hubId: 1 }),
+    aqui({ id: "b", targa: "BB000BB", modelo: "X", hubId: 2 }),
+    aqui({ id: "c", targa: "CC000CC", modelo: "X", hubId: 3 }),
+    aqui({ id: "d", targa: "DD000DD", modelo: "X", hubId: 4 }),
+    aqui({ id: "n", targa: "NOLEGGIO/OTRO", modelo: "Generico" }),
+  ];
+  const p = planFlota(locales, [hub({ id: 1, targa: "AA000AA", activo: false, estado: "baja" }), hub({ id: 3, targa: "CC000CC" }), hub({ id: 4, targa: "DD000DD" })]);
+  assert.deepEqual(p.archivar.map((a) => a.targa).sort(), ["AA000AA", "BB000BB"]);
+  assert.deepEqual(p.soloAqui, ["NOLEGGIO/OTRO"]);
+  assert.equal(p.archivoFrenado, null);
+});
+
+test("flota: vuelve a la lista si el hub lo reactiva", () => {
+  const p = planFlota([aqui({ id: "a", targa: "AA000AA", modelo: "X", hubId: 1, archivado: true })], [hub({ id: 1, targa: "AA000AA" })]);
+  assert.deepEqual(p.actualizar[0].data, { archivado: false, mostrarEnMapa: true });
+});
+
+test("flota: freno: una lista vacia o un archivado masivo no archiva nada", () => {
+  const locales = Array.from({ length: 12 }, (_, i) => aqui({ id: `v${i}`, targa: `AA${100 + i}AA`, modelo: "X", hubId: i + 1 }));
+  const vacia = planFlota(locales, []);
+  assert.deepEqual(vacia.archivar, []);
+  assert.equal(vacia.archivoFrenado.pendientes.length, 12);
+  const masivo = planFlota(locales, locales.slice(0, 4).map((v) => hub({ id: v.hubId, targa: v.targa })));
+  assert.deepEqual(masivo.archivar, []);
+  assert.equal(masivo.archivoFrenado.tope, 3);
+});
+
+test("flota: dos vehiculos del hub no pueden quedarse con el mismo de aqui", () => {
+  const p = planFlota([aqui({ id: "v1", targa: "AA111AA", modelo: "X", hubId: 5 })], [hub({ id: 6, targa: "AA111AA" })]);
+  assert.deepEqual(p.crear, []);
+  assert.equal(p.omitidos[0].motivo, "esa matricula ya esta enlazada con otro vehiculo del hub");
+});
+
+test("edicion aqui: solo se bloquea lo que de verdad cambia de los datos que manda GMNL", () => {
+  const v = { targa: "FM342HY", modelo: "FORD TRANSIT", estado: "DISPONIBLE", empresa: "GAMONAL", poliza: d("2026-10-27"), rTecnica: null };
+  assert.deepEqual(camposDelHubCambiados(v, { targa: "fm 342 hy", modelo: "FORD TRANSIT", poliza: d("2026-10-27"), area: "DHL", kmActual: 10 }), []);
+  assert.deepEqual(camposDelHubCambiados(v, { modelo: "Ford Transit Connect", estado: "EN_MANTENIMIENTO", rTecnica: d("2027-01-01") }), ["modelo", "estado", "rTecnica"]);
 });

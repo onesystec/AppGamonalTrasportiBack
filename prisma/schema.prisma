@@ -288,6 +288,10 @@ model Vehiculo {
   // que se importan solos nacen ocultos y el Admin activa a mano los que quiera ver. Ocultarlo NO apaga los avisos de Area C ni de velocidad.
   mostrarEnMapa         Boolean            @default(true)
   empresa               EmpresaVehiculo    @default(GAMONAL)
+  // Enlace con GMNL Logistic, la fuente principal de la flota (ver hubSync.service.js): id del vehiculo en el hub.
+  hubId                 Int?               @unique
+  // Ya no esta en la flota del hub: no se borra (los servicios, km y costos siguen en las estadisticas), solo sale de las listas.
+  archivado             Boolean            @default(false)
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
 
