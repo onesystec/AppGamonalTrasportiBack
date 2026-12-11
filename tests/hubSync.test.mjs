@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { camposDelHubCambiados, flotaDesdeHub, hubAppUrl, hubSyncEnabled, planFlota, planWorkers } from "../src/utils/hubSync.js";
+import { camposDelHubCambiados, claveDocHub, firmaDeKey, flotaDesdeHub, hubAppUrl, hubSyncEnabled, planDocs, planFlota, planWorkers } from "../src/utils/hubSync.js";
 
 test("la sincronizacion solo corre con HUB_SYNC=1, HUB_URL y clave", () => {
   assert.equal(hubSyncEnabled(undefined, "https://h", "k"), false);
@@ -136,4 +136,47 @@ test("edicion aqui: el combustible que da GMNL se bloquea una vez cargado y solo
   assert.deepEqual(camposDelHubCambiados(con, { combustible: "DIESEL" }), []);
   assert.deepEqual(camposDelHubCambiados(con, { combustible: "BENZINA" }), ["combustible"]);
   assert.deepEqual(camposDelHubCambiados({ ...con, combustible: null }, { combustible: "BENZINA" }), []);
+});
+
+const F1 = "a".repeat(32), F2 = "b".repeat(32);
+const docHub = (firma, mime = "application/pdf", bytes = 1000) => ({ firma, mime, nombre: "x", bytes });
+
+test("documentos: el Libretto y el Seguro de GMNL se bajan solo si cambio la firma", () => {
+  const locales = [
+    { id: "v1", hubId: 1, archivado: false, libretoKey: null, assicurazioneKey: claveDocHub("v1", "assicurazione", F1, "application/pdf") },
+    { id: "v2", hubId: 2, archivado: false, libretoKey: "vehiculos/v2/libreto-1700000000000-uuid.pdf", assicurazioneKey: null },
+    { id: "v3", hubId: null, archivado: false, libretoKey: null, assicurazioneKey: null },
+  ];
+  const hub = [
+    { id: 1, documentos: { libretto: docHub(F1, "image/jpeg"), seguro: docHub(F1) } }, // seguro ya esta al dia
+    { id: 2, documentos: { libretto: docHub(F2), seguro: null } }, // el manual se reemplaza por el de GMNL
+    { id: 3, documentos: { libretto: docHub(F1), seguro: docHub(F1) } }, // sin enlazar: no se toca
+  ];
+  const { descargar, omitidos } = planDocs(locales, hub);
+  assert.deepEqual(descargar.map((d) => [d.id, d.documento, d.campo, d.firma]), [["v1", "libretto", "libretoKey", F1], ["v2", "libretto", "libretoKey", F2]]);
+  assert.equal(descargar[1].keyAnterior, "vehiculos/v2/libreto-1700000000000-uuid.pdf");
+  assert.deepEqual(omitidos, []);
+  // idempotente: con las keys nuevas no queda nada por bajar
+  const luego = locales.map((v) => (v.id === "v1" ? { ...v, libretoKey: claveDocHub("v1", "libreto", F1, "image/jpeg") } : v.id === "v2" ? { ...v, libretoKey: claveDocHub("v2", "libreto", F2, "application/pdf") } : v));
+  assert.deepEqual(planDocs(luego, hub).descargar, []);
+});
+
+test("documentos: sin archivo en GMNL no se toca el de aqui; firma o tipo raros se omiten", () => {
+  const locales = [{ id: "v1", hubId: 1, archivado: false, libretoKey: "vehiculos/v1/libreto-1-u.pdf", assicurazioneKey: null }, { id: "v9", hubId: 9, archivado: true, libretoKey: null, assicurazioneKey: null }];
+  const hub = [
+    { id: 1, documentos: { libretto: null, seguro: docHub("xyz") } },
+    { id: 9, documentos: { libretto: docHub(F1) } }, // archivado: nada
+  ];
+  const r = planDocs(locales, hub);
+  assert.deepEqual(r.descargar, []);
+  assert.equal(r.omitidos.length, 1);
+  assert.equal(planDocs(locales, [{ id: 1, documentos: { libretto: docHub(F1, "text/html") } }]).omitidos.length, 1);
+  assert.equal(planDocs(locales, [{ id: 1 }]).descargar.length, 0); // hub viejo sin "documentos"
+});
+
+test("documentos: la firma viaja en la key del archivo", () => {
+  assert.equal(firmaDeKey(claveDocHub("v1", "libreto", F1, "image/png")), F1);
+  assert.equal(claveDocHub("v1", "libreto", F1, "image/png"), `vehiculos/v1/libreto-gmnl-${F1}.png`);
+  assert.equal(firmaDeKey("vehiculos/v1/libreto-1700-uuid.pdf"), null);
+  assert.equal(firmaDeKey(null), null);
 });

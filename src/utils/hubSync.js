@@ -183,3 +183,40 @@ export function camposDelHubCambiados(vehiculo, data) {
     return txt(String(data[c] ?? "")) !== txt(String(vehiculo[c] ?? ""));
   });
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Documentos: el Libretto y el Seguro de GMNL son el Libreto y la Assicurazione de aqui. El hub da una firma (md5) de cada archivo en
+// vehiculos[].documentos y el archivo se baja aparte solo cuando la firma cambia. La firma queda en la key del archivo
+// ("vehiculos/<id>/libreto-gmnl-<firma>.pdf"), asi se sabe que version se tiene sin guardar nada mas.
+//  - Si GMNL no tiene el archivo, no se toca el de aqui (nunca se borra nada por faltar alla).
+export const DOCS_DEL_HUB = [
+  { hub: "libretto", sub: "libreto", campo: "libretoKey" },
+  { hub: "seguro", sub: "assicurazione", campo: "assicurazioneKey" },
+];
+export const MAX_DOC_BYTES = 5 * 1024 * 1024;
+const EXT_DOC = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+export const extDeDoc = (mime) => EXT_DOC[txt(mime).toLowerCase()] ?? null;
+
+export const firmaDeKey = (key) => /-gmnl-([a-f0-9]{32})\.[a-z]+$/.exec(txt(key))?.[1] ?? null;
+export const claveDocHub = (vehiculoId, sub, firma, mime) => `vehiculos/${vehiculoId}/${sub}-gmnl-${firma}.${extDeDoc(mime)}`;
+
+// locales: { id, hubId, archivado, libretoKey, assicurazioneKey }; hub: vehiculos[] con documentos { libretto, seguro }
+export function planDocs(locales, hub) {
+  const porHubId = new Map(locales.filter((v) => v.hubId != null).map((v) => [Number(v.hubId), v]));
+  const descargar = [];
+  const omitidos = [];
+  for (const h of hub ?? []) {
+    const v = porHubId.get(Number(h.id));
+    if (!v || v.archivado) continue;
+    for (const d of DOCS_DEL_HUB) {
+      const doc = h.documentos?.[d.hub];
+      if (!doc) continue; // GMNL no tiene el archivo: se queda el de aqui
+      const firma = txt(doc.firma).toLowerCase();
+      if (!/^[a-f0-9]{32}$/.test(firma) || !extDeDoc(doc.mime)) { omitidos.push({ vehiculoId: v.id, documento: d.hub, motivo: "firma o tipo de archivo no valido" }); continue; }
+      if (Number(doc.bytes) > MAX_DOC_BYTES * 1.4) { omitidos.push({ vehiculoId: v.id, documento: d.hub, motivo: "archivo demasiado grande" }); continue; }
+      if (firmaDeKey(v[d.campo]) === firma) continue; // ya esta al dia
+      descargar.push({ id: v.id, hubId: Number(h.id), documento: d.hub, sub: d.sub, campo: d.campo, firma, mime: txt(doc.mime).toLowerCase(), keyAnterior: v[d.campo] ?? null });
+    }
+  }
+  return { descargar, omitidos };
+}

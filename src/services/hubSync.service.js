@@ -1,7 +1,8 @@
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
-import { flotaDesdeHub, hubAppUrl, planFlota, planWorkers } from "../utils/hubSync.js";
+import { claveDocHub, flotaDesdeHub, hubAppUrl, MAX_DOC_BYTES, planDocs, planFlota, planWorkers } from "../utils/hubSync.js";
+import { deleteObject, uploadObject } from "./storage.service.js";
 import { invalidateVehiclesCache } from "./vehicle.service.js";
 
 // Sincronizacion con el hub GMNL Logistic, que es la fuente principal de la flota (ver planFlota en utils/hubSync.js).
@@ -13,6 +14,7 @@ import { invalidateVehiclesCache } from "./vehicle.service.js";
 const TIMEOUT_MS = 10 * 1000;
 const EVERY_MS = 15 * 60 * 1000;
 const MIN_GAP_MS = 30 * 1000;
+const DOC_TIMEOUT_MS = 20 * 1000;
 let corriendo = false;
 let otraVez = false; // llego un aviso mientras corria: se vuelve a correr al terminar
 let programada = false; // llego un aviso antes de la espera minima: ya hay una corrida en cola
@@ -36,12 +38,12 @@ const pedir = async (recurso) => {
 const vehiculosDeAqui = () =>
   prisma.vehiculo.findMany({
     where: { NOT: { targa: SIN_ASIGNAR_TARGA } },
-    select: { id: true, targa: true, modelo: true, combustible: true, poliza: true, rTecnica: true, estado: true, empresa: true, hubId: true, archivado: true },
+    select: { id: true, targa: true, modelo: true, combustible: true, poliza: true, rTecnica: true, estado: true, empresa: true, hubId: true, archivado: true, libretoKey: true, assicurazioneKey: true },
   });
 
 const calcularFlota = async () => {
   const [hub, locales] = await Promise.all([pedir("vehiculos?todos=1"), vehiculosDeAqui()]);
-  return { plan: planFlota(locales, hub.vehiculos), totalHub: (hub.vehiculos ?? []).length, totalAqui: locales.length };
+  return { plan: planFlota(locales, hub.vehiculos), docs: planDocs(locales, hub.vehiculos), totalHub: (hub.vehiculos ?? []).length, totalAqui: locales.length };
 };
 
 const dia = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : d);
@@ -50,13 +52,14 @@ const legible = (data) => Object.fromEntries(Object.entries(data).map(([k, v]) =
 // Lo que haria la sincronizacion de la flota ahora mismo, sin cambiar nada.
 export const simularFlota = async () => {
   if (!hubSyncConfigurado()) throw new Error("Falta HUB_URL o la clave del hub (HUB_SYNC_KEY)");
-  const { plan, totalHub, totalAqui } = await calcularFlota();
+  const { plan, docs, totalHub, totalAqui } = await calcularFlota();
   return {
     activo: hubSyncActivo(), totalHub, totalAqui,
     crear: plan.crear.map((c) => ({ targa: c.targa, hubId: c.hubId, datos: legible(c.data) })),
     actualizar: plan.actualizar.map((a) => ({ targa: a.targa, cambios: legible(a.data) })),
     archivar: plan.archivar.map(({ targa, motivo }) => ({ targa, motivo })),
     archivoFrenado: plan.archivoFrenado && { tope: plan.archivoFrenado.tope, pendientes: plan.archivoFrenado.pendientes.map(({ targa, motivo }) => ({ targa, motivo })) },
+    documentos: { porDescargar: docs.descargar.map(({ id, documento, firma, mime }) => ({ vehiculoId: id, documento, firma, mime })), omitidos: docs.omitidos },
     omitidos: plan.omitidos,
     soloEnExpress: plan.soloAqui,
     ultimoResumen: resumen,
@@ -76,6 +79,34 @@ const aplicarFlota = async (plan) => {
   return { creados, actualizados, archivados, errores };
 };
 
+// Baja de GMNL el Libretto / Seguro que cambio y lo guarda como Libreto / Assicurazione. Primero sube el nuevo y recien despues quita el anterior.
+const aplicarDocs = async (docs) => {
+  const errores = [];
+  let actualizados = 0;
+  for (const d of docs.descargar) {
+    try {
+      const res = await fetch(hubAppUrl(env.HUB_URL, "trasporti", `vehiculos/${d.hubId}/documentos/${d.documento}`), {
+        headers: { "X-Integration-Key": claveSync() },
+        signal: AbortSignal.timeout(DOC_TIMEOUT_MS),
+      });
+      if (!res.ok) throw new Error(`el hub respondio ${res.status}`);
+      const buffer = Buffer.from(await res.arrayBuffer());
+      if (!buffer.length || buffer.length > MAX_DOC_BYTES) throw new Error("archivo vacio o demasiado grande");
+      const mime = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      if (mime !== d.mime) throw new Error(`tipo de archivo inesperado (${mime})`);
+      const key = claveDocHub(d.id, d.sub, d.firma, mime);
+      await uploadObject(key, buffer, mime);
+      await prisma.vehiculo.update({ where: { id: d.id }, data: { [d.campo]: key } });
+      if (d.keyAnterior && d.keyAnterior !== key) await deleteObject(d.keyAnterior).catch(() => {});
+      actualizados++;
+    } catch (e) {
+      errores.push({ vehiculoId: d.id, documento: d.documento, error: String(e.message ?? e).slice(0, 160) });
+    }
+  }
+  if (actualizados > 0) invalidateVehiclesCache();
+  return { actualizados, errores };
+};
+
 export const sincronizarConHub = async ({ forzar = false } = {}) => {
   if (!hubSyncActivo()) return null;
   if (corriendo) { otraVez = true; return resumen; }
@@ -90,14 +121,16 @@ export const sincronizarConHub = async ({ forzar = false } = {}) => {
   corriendo = true;
   ultima = Date.now();
   try {
-    const { plan } = await calcularFlota();
+    const { plan, docs } = await calcularFlota();
     const flota = await aplicarFlota(plan);
+    const documentos = await aplicarDocs(docs);
     const r = {
       en: new Date().toISOString(),
       vehiculosCreados: flota.creados, vehiculosActualizados: flota.actualizados, vehiculosArchivados: flota.archivados,
       vehiculosSoloEnExpress: plan.soloAqui.length, vehiculosOmitidos: plan.omitidos.length,
       archivoFrenado: plan.archivoFrenado ? plan.archivoFrenado.pendientes.map((p) => p.targa) : null,
-      errores: flota.errores,
+      documentosActualizados: documentos.actualizados, documentosOmitidos: docs.omitidos.length,
+      errores: [...flota.errores, ...documentos.errores],
     };
     if (env.HUB_SYNC_PERSONAS === "1") {
       const personas = await pedir("trabajadores");

@@ -198,6 +198,11 @@ export const updateVehicleForActor = async (id, data, files) => {
     if (bloqueados.length) throw new AppError(`${EN_GMNL}: ${bloqueados.join(", ")} se cambian alli.`, 409, Object.fromEntries(bloqueados.map((c) => [c, ["Se edita en GMNL Logistic"]])));
   }
 
+  // Libreto y Assicurazione llegan de GMNL (Libretto y Seguro): en un vehiculo enlazado se suben alli.
+  if (flotaEnGmnl() && vehicle.hubId != null && (files?.libreto?.[0] || files?.assicurazione?.[0])) {
+    throw new AppError(`${EN_GMNL}: el Libreto y la Assicurazione se suben alli (Documentos > Libretto / Seguro) y llegan aqui solos.`, 409);
+  }
+
   const payload = { ...data };
 
   for (const field of FILE_FIELDS) {
