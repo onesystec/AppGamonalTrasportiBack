@@ -1,13 +1,14 @@
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
-import { claveDocHub, flotaDesdeHub, hubAppUrl, MAX_DOC_BYTES, planDocs, planFlota, planWorkers } from "../utils/hubSync.js";
+import { claveDocHub, flotaDesdeHub, hubAppUrl, MAX_DOC_BYTES, planDocs, planFlota } from "../utils/hubSync.js";
+import { cargarMandaPersonal, sincronizarPersonal } from "./hubPersonal.service.js";
 import { deleteObject, uploadObject } from "./storage.service.js";
 import { invalidateVehiclesCache } from "./vehicle.service.js";
 
 // Sincronizacion con el hub GMNL Logistic, que es la fuente principal de la flota (ver planFlota en utils/hubSync.js).
 //  - Vehiculos: con HUB_SYNC=1, HUB_URL y HUB_SYNC_KEY (o HUB_API_KEY) se crean, actualizan y archivan segun el hub. Nunca se borra nada.
-//  - Personas: solo con HUB_SYNC_PERSONAS=1 ademas (actualiza nombre, apellido y telefono de las cuentas que ya existen).
+//  - Personal interno: GMNL manda cuando un admin lo activa alla (ver hubPersonal.service.js). HUB_SYNC_PERSONAS ya no se usa.
 // Corre al arrancar, cada 15 min y cuando el hub avisa por el webhook. NO avisa de vuelta al hub (no llama a emitHubEvent) para no
 // crear un bucle. Un fallo se registra y la app sigue igual.
 // simularFlota() calcula lo mismo SIN aplicar nada: sirve para revisar antes de encender HUB_SYNC=1.
@@ -134,13 +135,9 @@ export const sincronizarConHub = async ({ forzar = false } = {}) => {
       documentosActualizados: documentos.actualizados, documentosOmitidos: docs.omitidos.length,
       errores: [...flota.errores, ...documentos.errores],
     };
-    if (env.HUB_SYNC_PERSONAS === "1") {
-      const personas = await pedir("trabajadores");
-      const users = await prisma.user.findMany({ select: { id: true, nombre: true, apellido: true, numeroCelular: true, correoElectronico: true } });
-      const p = planWorkers(users, personas.trabajadores);
-      for (const c of p.cambios) await prisma.user.update({ where: { id: c.id }, data: c.data });
-      Object.assign(r, { personasActualizadas: p.cambios.length, personasSinCuenta: p.sinCuenta.length });
-    }
+    // Personal interno: solo cambia algo si GMNL dice que manda (ver hubPersonal.service.js).
+    const personal = await sincronizarPersonal();
+    if (personal) r.personal = personal;
     resumen = r;
     if (plan.archivoFrenado) console.warn(`[hub-sync] NO se archivo nada: serian ${plan.archivoFrenado.pendientes.length} (tope ${plan.archivoFrenado.tope}). Revisar en GMNL.`);
     console.info("[hub-sync]", JSON.stringify(r));
@@ -159,6 +156,7 @@ export const sincronizarConHub = async ({ forzar = false } = {}) => {
 
 export const startHubSync = () => {
   if (!hubSyncActivo()) return;
+  void cargarMandaPersonal();
   setTimeout(() => void sincronizarConHub({ forzar: true }), 45 * 1000).unref();
   setInterval(() => void sincronizarConHub({ forzar: true }), EVERY_MS).unref();
 };

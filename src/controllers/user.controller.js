@@ -19,6 +19,7 @@ import {
 import { fusionarChoferes, previewFusion } from "../services/fusionChoferes.service.js";
 import { getMyGpsRespaldo, recordMyBackupLocation, setMyGpsRespaldo } from "../services/gpsRespaldo.service.js";
 import { AppError } from "../utils/AppError.js";
+import { cargaInicialPersonal, personalDesdeGmnl, simularPersonal, sincronizarPersonal } from "../services/hubPersonal.service.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { emitHubEvent } from "../services/hubEvents.service.js";
 import { entidadDeUsuario } from "../utils/hubEvents.js";
@@ -26,7 +27,8 @@ import { buildDateRange } from "../utils/dateRange.js";
 
 export const list = asyncHandler(async (req, res) => {
   const users = await listUsers(req.user, { cargo: req.query.cargo === "CLIENTE" ? "CLIENTE" : undefined });
-  res.status(200).json({ success: true, data: { users } });
+  // personalDesdeGmnl: GMNL Logistic manda en el personal interno (aqui solo se crean usuarios Cliente).
+  res.status(200).json({ success: true, data: { users, personalDesdeGmnl: await personalDesdeGmnl() } });
 });
 
 export const getById = asyncHandler(async (req, res) => {
@@ -145,4 +147,16 @@ export const listDispositivosUsuarioHandler = asyncHandler(async (req, res) => {
 
 export const revocarDispositivosUsuarioHandler = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: { revocados: await revocarDispositivos(req.params.id) } });
+});
+
+// GMNL Logistic y el personal interno (solo Admin): ver que haria la sincronizacion, sincronizar ya, y la carga inicial (aqui -> GMNL).
+export const hubPersonalSimularHandler = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: await simularPersonal() });
+});
+export const hubPersonalSincronizarHandler = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: await sincronizarPersonal() });
+});
+export const hubCargaInicialHandler = asyncHandler(async (req, res) => {
+  const excluir = Array.isArray(req.body?.excluir) ? req.body.excluir.filter((x) => typeof x === "string").slice(0, 200) : [];
+  res.status(200).json({ success: true, data: await cargaInicialPersonal({ aplicar: req.body?.aplicar === true, excluir }) });
 });

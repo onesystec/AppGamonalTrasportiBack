@@ -4,6 +4,7 @@ import { prisma } from "../config/prisma.js";
 // Campos seguros para devolver en respuestas HTTP - nunca incluir password ni tokens de reset.
 export const SAFE_USER_SELECT = {
   id: true,
+  hubId: true,
   nombre: true,
   apellido: true,
   imagenPerfilKey: true,

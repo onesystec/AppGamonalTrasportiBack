@@ -30,6 +30,8 @@ import { RESPONSABLE_PRESETS } from "../constants/areas.js";
 import { CLIENTE_MODULOS_DEFAULT } from "../constants/clientes.js";
 import { findClientById } from "../models/client.model.js";
 import { hashPassword } from "../utils/password.js";
+import { camposPersonalCambiados } from "../utils/hubPersonal.js";
+import { personalDesdeGmnl, reenviarFotoAGmnl } from "./hubPersonal.service.js";
 import { hasBustasPaga } from "./bustaPaga.service.js";
 import { hasMemorandums } from "./memorandum.service.js";
 
@@ -129,10 +131,12 @@ const SELF_EDITABLE_FIELDS = [
 ];
 
 // El bucket es privado: nunca se expone la key interna, siempre una URL firmada fresca.
+// gestionadoEnGmnl: la persona esta enlazada con GMNL Logistic y GMNL manda en el personal (sus datos, documentos y foto se cambian alla).
 export const toUserResponse = async (user) => {
   const { imagenPerfilKey, ...rest } = user;
   return {
     ...rest,
+    gestionadoEnGmnl: Boolean(user.hubId) && (await personalDesdeGmnl()),
     imagenUrl: imagenPerfilKey ? await getSignedUrlForKey(imagenPerfilKey) : null,
   };
 };
@@ -174,6 +178,10 @@ export const createUser = async (actor, data) => {
   // Las cuentas las crea solo el Admin (OWNER); la ruta ya lo filtra, esto lo repite por si se llama desde otro lado.
   if (actor.cargo !== "OWNER") {
     throw new AppError("Solo un Admin puede crear cuentas", 403);
+  }
+  // Con GMNL mandando, el personal interno (choferes y oficina) se crea en GMNL Logistic; aqui solo los usuarios Cliente.
+  if ((data.cargo ?? "CHOFER") !== "CLIENTE" && (await personalDesdeGmnl())) {
+    throw new AppError("El personal se crea en GMNL Logistic (Trabajadores > Nuevo trabajador > Dar acceso a Express). Aqui solo se crean usuarios Cliente.", 409);
   }
   assertCanAssignCargo(actor, data.cargo);
   const normalized = await normalizeClienteFields(normalizeResponsableFields(actor, normalizeRrhhFlag(actor, data, null), null), null);
@@ -247,6 +255,18 @@ export const updateUser = async (actor, targetId, data) => {
     payload = { ...payload, documentosNoTiene: marcados };
   }
 
+  // Con GMNL mandando: los datos personales, el estado y la contrasena de una persona enlazada se cambian en GMNL Logistic. Una cuenta
+  // interna sin enlazar tampoco se reactiva aqui (para volver, se da acceso a Express desde GMNL con el mismo correo).
+  if (target.cargo !== "CLIENTE" && (await personalDesdeGmnl())) {
+    if (target.hubId) {
+      const bloqueados = camposPersonalCambiados(target, payload);
+      const NOMBRES = { nombre: "nombre", apellido: "apellido", numeroCelular: "celular", correoElectronico: "correo", fechaNacimiento: "fecha de nacimiento", direccion: "direccion", estado: "estado", password: "contrasena" };
+      if (bloqueados.length) throw new AppError(`Estos datos se cambian en GMNL Logistic (pidelo a la oficina): ${bloqueados.map((c) => NOMBRES[c] ?? c).join(", ")}`, 409);
+    } else if (payload.estado === "ACTIVO" && target.estado !== "ACTIVO") {
+      throw new AppError("Para reactivar a esta persona, dale acceso a Express desde GMNL Logistic (con el mismo correo).", 409);
+    }
+  }
+
   if (payload.password && actor.cargo !== "OWNER") {
     // La clave de otra persona la cambia solo el Admin (OWNER): ni Responsables ni Recursos Humanos.
     throw new AppError("Solo un Admin puede cambiar contrasenas", 403);
@@ -283,6 +303,8 @@ export const uploadUserAvatar = async (actor, targetId, file, { logo = false } =
   }
 
   const buffer = logo ? await compressLogo(file.buffer) : await compressAvatar(file.buffer);
+  // Con GMNL mandando, la foto de una persona enlazada se guarda primero en GMNL (si GMNL no la acepta, no se cambia nada).
+  if (!logo) await reenviarFotoAGmnl(actor, targetId, buffer, "image/webp");
   const key = `avatars/${targetId}/avatar-${Date.now()}-${randomUUID()}.webp`;
   await uploadObject(key, buffer, "image/webp");
 
@@ -495,6 +517,9 @@ export const deleteUser = async (actor, targetId) => {
   const user = await findUserById(targetId);
   if (!user) {
     throw new AppError("Usuario no encontrado", 404);
+  }
+  if (user.hubId && user.cargo !== "CLIENTE" && (await personalDesdeGmnl())) {
+    throw new AppError("Esta persona se gestiona en GMNL Logistic: para darla de baja, archivala alli (aqui queda inactiva y sus datos se conservan).", 409);
   }
   if (actor.cargo === "ADMIN" && user.cargo !== "CHOFER") {
     throw new AppError("No puedes eliminar a un Admin ni a otro Responsable", 403);

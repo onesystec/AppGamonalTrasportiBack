@@ -71,6 +71,9 @@ enum TipoDocumento {
   PERMESSO_TRASPORTO
   TREDICESIMA_QUATTORDICESIMA
   RESPONSIVAS
+  // Llegan de GMNL Logistic (que manda en los documentos del personal).
+  TESSERA_SANITARIA
+  OTRO_DOCUMENTO
 }
 
 model User {
@@ -157,6 +160,10 @@ model User {
   contactoEmergenciaNombre     String?
   contactoEmergenciaParentesco String?
   contactoEmergenciaTelefono   String?
+  // Enlace con GMNL Logistic, que manda en el personal interno (ver utils/hubPersonal.js). null = no enlazado (clientes y cuentas viejas).
+  hubId                        Int?             @unique
+  // Version de la contrasena creada en GMNL que ya se aplico aqui.
+  hubClaveVersion              Int              @default(0)
   createdAt                    DateTime         @default(now())
   updatedAt                    DateTime         @updatedAt
 

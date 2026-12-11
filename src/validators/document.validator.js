@@ -12,6 +12,8 @@ const TIPO_DOCUMENTO_VALUES = [
   "PERMESSO_TRASPORTO",
   "TREDICESIMA_QUATTORDICESIMA",
   "RESPONSIVAS",
+  "TESSERA_SANITARIA",
+  "OTRO_DOCUMENTO",
 ];
 
 export const createDocumentSchema = z.object({

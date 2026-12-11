@@ -7,6 +7,9 @@ import {
   getById,
   getMyGpsRespaldoHandler,
   getReturnEtaHandler,
+  hubCargaInicialHandler,
+  hubPersonalSimularHandler,
+  hubPersonalSincronizarHandler,
   getRouteHistoryHandler,
   list,
   listDispositivosUsuarioHandler,
@@ -76,6 +79,11 @@ router.delete("/me/push-token", validate(unregisterPushTokenSchema), unregisterP
 // irreversible. Pensado para dispararse a demanda (manualmente o con un scheduler
 // externo), ver README seccion "Monitoreo y costos".
 router.post("/location-pings/cleanup", authorize("OWNER"), cleanupLocationPingsHandler);
+
+// Personal interno desde GMNL Logistic (solo Admin): simular, sincronizar ya y carga inicial ({ aplicar: true, excluir: [ids] }).
+router.get("/hub/personal", authorize("OWNER"), hubPersonalSimularHandler);
+router.post("/hub/personal/sincronizar", authorize("OWNER"), hubPersonalSincronizarHandler);
+router.post("/hub/carga-inicial", authorize("OWNER"), hubCargaInicialHandler);
 
 router.get(
   "/:id",

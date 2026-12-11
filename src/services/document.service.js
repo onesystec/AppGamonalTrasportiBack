@@ -12,6 +12,7 @@ import { deleteObject, getSignedUrlForKey, uploadObject } from "./storage.servic
 import { compressImage } from "../utils/imageProcessor.js";
 import { findUserById, updateUserById } from "../models/user.model.js";
 import { AppError } from "../utils/AppError.js";
+import { personalDesdeGmnl, reenviarDocumentoAGmnl } from "./hubPersonal.service.js";
 
 // La oficina puede consultar documentos de otras personas según su cargo.
 const isPrivileged = (actor) => actor.cargo === "OWNER" || actor.cargo === "ADMIN" || actor.cargo === "RRHH";
@@ -41,6 +42,13 @@ export const listPersonalParaDocumentos = () => prisma.user.findMany({
   select: { id: true, nombre: true, apellido: true, cargo: true, documentosNoTiene: true },
   orderBy: [{ apellido: "asc" }, { nombre: "asc" }, { id: "asc" }],
 });
+
+// ¿La persona esta enlazada con GMNL y GMNL manda en el personal?
+const personaEnlazadaConGmnl = async (usuarioId) => {
+  if (!(await personalDesdeGmnl())) return false;
+  const u = await findUserById(usuarioId);
+  return Boolean(u?.hubId) && u.cargo !== "CLIENTE";
+};
 
 // write = crear, reemplazar o borrar. Ver el propio documento siempre se puede; modificarlo, solo si es uno de los personales.
 const assertAccess = async (actor, document, { write = false, deleting = false } = {}) => {
@@ -100,6 +108,8 @@ export const createDocumentForUser = async (actor, file, data) => {
   }
 
   const { buffer, mimeType, ext } = await processFile(file);
+  // Con GMNL mandando, el documento de una persona enlazada se guarda primero en GMNL Logistic (si no lo acepta, no se guarda nada).
+  await reenviarDocumentoAGmnl(actor, targetUsuarioId, data.tipoDocumento, { buffer, mimeType, nombre: file.originalname }, data.fechaScadenza);
   const archivoKey = buildStorageKey(targetUsuarioId, data.tipoDocumento, ext);
 
   await uploadObject(archivoKey, buffer, mimeType);
@@ -151,8 +161,18 @@ export const updateDocumentForActor = async (actor, id, data, file) => {
 
   const payload = { ...data };
 
+  // Con GMNL mandando: el tipo no se cambia (en GMNL cada tipo es un documento distinto) y el archivo o la fecha nuevos van primero a GMNL.
+  const enGmnl = await personaEnlazadaConGmnl(document.usuarioId);
+  if (enGmnl && data.tipoDocumento && data.tipoDocumento !== document.tipoDocumento) {
+    throw new AppError("En GMNL Logistic cada tipo es un documento distinto: sube el archivo con el tipo correcto en vez de cambiarlo.", 409);
+  }
+  const procesado = file ? await processFile(file) : null;
+  if (enGmnl && (procesado || data.fechaScadenza !== undefined)) {
+    await reenviarDocumentoAGmnl(actor, document.usuarioId, document.tipoDocumento, procesado && { buffer: procesado.buffer, mimeType: procesado.mimeType, nombre: file.originalname }, data.fechaScadenza ?? document.fechaScadenza);
+  }
+
   if (file) {
-    const { buffer, mimeType, ext } = await processFile(file);
+    const { buffer, mimeType, ext } = procesado;
     const newKey = buildStorageKey(document.usuarioId, data.tipoDocumento ?? document.tipoDocumento, ext);
     await uploadObject(newKey, buffer, mimeType);
     await deleteObject(document.archivoKey);
@@ -170,6 +190,9 @@ export const deleteDocumentForActor = async (actor, id) => {
     throw new AppError("Documento no encontrado", 404);
   }
   await assertAccess(actor, document, { write: true, deleting: true });
+  if (await personaEnlazadaConGmnl(document.usuarioId)) {
+    throw new AppError("Los documentos de esta persona se gestionan en GMNL Logistic: borralo o reemplazalo alli.", 409);
+  }
 
   await deleteObject(document.archivoKey);
   await deleteDocumentById(id);
