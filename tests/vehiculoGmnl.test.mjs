@@ -36,7 +36,9 @@ describe("Vehiculo enlazado con GMNL (base local)", { skip: !dbOk && "falta GAMO
     const luis = await mk("CHOFER", "Luis", "luis-gmnl@t.it");
     token = signToken({ sub: owner.id });
     const cliente = await prisma.client.create({ data: { nombre: "Cliente gmnl" } });
-    const enlazado = await prisma.vehiculo.create({ data: { targa: "GM111AA", modelo: "Furgon", area: "DHL", hubId: 501, kmActual: 1000, kmUltimoMantenimiento: 500 } });
+    const enlazado = await prisma.vehiculo.create({ data: { targa: "GM111AA", modelo: "Furgon", area: "DHL", hubId: 501, kmGmnl: true, kmActual: 1000, kmUltimoMantenimiento: 500 } });
+    const enlazadoSinKm = await prisma.vehiculo.create({ data: { targa: "GM333CC", modelo: "Furgon", area: "DHL", hubId: 502, kmActual: 1000, kmUltimoMantenimiento: 500 } });
+    ids.enlazadoSinKm = enlazadoSinKm.id;
     const propio = await prisma.vehiculo.create({ data: { targa: "GM222BB", modelo: "Furgon", area: "DHL", kmActual: 1000, kmUltimoMantenimiento: 500 } });
     Object.assign(ids, { enlazado: enlazado.id, propio: propio.id });
     const hoy = Date.now();
@@ -79,6 +81,9 @@ describe("Vehiculo enlazado con GMNL (base local)", { skip: !dbOk && "falta GAMO
     assert.equal(gps.body.data.gps.estado, "GMNL");
     const propio = await api("POST", `/vehiculos/${ids.propio}/mantenimiento`, { kmUltimoMantenimiento: 1200, kmActual: 1500 });
     assert.equal(propio.status, 200);
+    // Enlazado pero sin odometro en GMNL: sus km se siguen cargando aqui.
+    const sinKm = await api("POST", `/vehiculos/${ids.enlazadoSinKm}/mantenimiento`, { kmUltimoMantenimiento: 1200, kmActual: 1500 });
+    assert.equal(sinKm.status, 200);
     const v = await prisma.vehiculo.findUnique({ where: { id: ids.enlazado } });
     assert.equal(v.kmActual, 1000);
   });

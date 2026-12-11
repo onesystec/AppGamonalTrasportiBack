@@ -109,6 +109,8 @@ export function cambiosDeFicha(v, ficha) {
 
 // Km de uso: GMNL manda el odometro y el proximo service. Solo es del vehiculo (Mecanica): los km de cada servicio no se tocan.
 // Sin odometro en GMNL no se cambia nada. kmUltimoMantenimiento sale del proximo service (el tagliando es cada TAGLIANDO_INTERVALO_KM km).
+// GMNL manda los km de este vehiculo solo si tiene odometro (sin odometro base alla, los km se siguen contando aqui).
+export const kmDeGmnl = (h) => h?.km?.odometro != null && Number.isFinite(Number(h.km.odometro));
 export function cambiosDeKm(v, km) {
   const data = {};
   if (!km) return data;
@@ -163,6 +165,7 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
           mostrarEnMapa: true,
           ...(fichaDesdeHub(h) ?? {}),
           ...cambiosDeKm({}, h.km),
+          ...(kmDeGmnl(h) ? { kmGmnl: true } : {}),
         },
       });
       continue;
@@ -190,6 +193,7 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
     const empresa = empresaDesdeHub(h.empresa);
     if (empresa && empresa !== v.empresa) data.empresa = empresa;
     Object.assign(data, cambiosDeFicha(v, fichaDesdeHub(h)), cambiosDeKm(v, h.km));
+    if ("km" in h && Boolean(v.kmGmnl) !== kmDeGmnl(h)) data.kmGmnl = kmDeGmnl(h);
     if (dadoDeBaja(h)) {
       if (!v.archivado) archivar.push({ id: v.id, targa: normTarga(v.targa), motivo: "dado de baja en GMNL" });
     } else if (v.archivado) {
@@ -227,7 +231,7 @@ export function camposDelHubCambiados(vehiculo, data) {
     if (c === "combustible" && !vehiculo.combustible) return false;
     if (c === "targa") return normTarga(data.targa) !== normTarga(vehiculo.targa);
     if (c === "poliza" || c === "rTecnica") return dia(data[c]) !== dia(vehiculo[c]);
-    if (c === "kmActual" || c === "kmUltimoMantenimiento") return Number(data[c]) !== Number(vehiculo[c]);
+    if (c === "kmActual" || c === "kmUltimoMantenimiento") return Boolean(vehiculo.kmGmnl) && Number(data[c]) !== Number(vehiculo[c]); // solo si GMNL manda sus km
     return txt(String(data[c] ?? "")) !== txt(String(vehiculo[c] ?? ""));
   });
 }

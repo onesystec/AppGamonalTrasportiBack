@@ -62,8 +62,8 @@ import { camposDelHubCambiados, flotaDesdeHub } from "../utils/hubSync.js";
 // GMNL Logistic es la fuente principal de la flota cuando la sincronizacion esta encendida (HUB_SYNC=1, ver hubSync.service.js).
 const flotaEnGmnl = () => flotaDesdeHub(env);
 const EN_GMNL = "Los vehiculos se gestionan en GMNL Logistic";
-// Vehiculo enlazado con GMNL: sus km de uso (odometro y proximo service) los manda GMNL. Los km de cada servicio no dependen de esto.
-const kmEnGmnl = (vehicle) => flotaEnGmnl() && vehicle.hubId != null;
+// Vehiculo enlazado con GMNL que tiene odometro alla: sus km de uso (odometro y proximo service) los manda GMNL. Los km de cada servicio no dependen de esto.
+const kmEnGmnl = (vehicle) => flotaEnGmnl() && vehicle.hubId != null && vehicle.kmGmnl === true;
 
 const FILE_FIELDS = ["imagen", "libreto", "assicurazione"];
 
@@ -135,7 +135,7 @@ const toResponse = async (vehicle) => ({
   // Enlazado con GMNL Logistic: con la sincronizacion encendida, matricula, modelo, estado, empresa y vencimientos se editan alli.
   hubId: vehicle.hubId ?? null,
   gestionadoEnGmnl: vehicle.hubId != null && flotaEnGmnl(),
-  kmEnGmnl: vehicle.hubId != null && flotaEnGmnl(),
+  kmEnGmnl: kmEnGmnl(vehicle),
   createdAt: vehicle.createdAt,
   updatedAt: vehicle.updatedAt,
   // Solo viene cuando la consulta incluyo los choferes (lista de vehiculos).

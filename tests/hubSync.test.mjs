@@ -187,9 +187,11 @@ test("km: GMNL manda el odometro y el proximo service del vehiculo; sin odometro
   assert.deepEqual(cambiosDeKm({ kmActual: 100, kmUltimoMantenimiento: 5000 }, { odometro: null, proximoService: null }), {});
   assert.deepEqual(cambiosDeKm({ kmActual: 100 }, null), {});
   assert.deepEqual(cambiosDeKm({ kmActual: null, kmUltimoMantenimiento: null }, { odometro: 0, proximoService: 10000 }), { kmActual: 0, kmUltimoMantenimiento: 0 }); // proximo service antes del intervalo: no negativo
-  const v = { kmActual: 10, kmUltimoMantenimiento: 0 };
+  const v = { kmActual: 10, kmUltimoMantenimiento: 0, kmGmnl: true };
   assert.deepEqual(camposDelHubCambiados(v, { kmActual: 10 }), []);
   assert.deepEqual(camposDelHubCambiados(v, { kmActual: 99, kmUltimoMantenimiento: 5 }), ["kmActual", "kmUltimoMantenimiento"]);
+  // Sin odometro en GMNL los km siguen siendo de aqui: se pueden cambiar.
+  assert.deepEqual(camposDelHubCambiados({ ...v, kmGmnl: false }, { kmActual: 99, kmUltimoMantenimiento: 5 }), []);
 });
 
 test("ficha: se copia lo de GMNL, vacio queda en null y un hub viejo sin ficha no cambia nada", () => {
@@ -210,10 +212,15 @@ test("ficha: se copia lo de GMNL, vacio queda en null y un hub viejo sin ficha n
 test("planFlota: crea y actualiza con la ficha y los km de GMNL", () => {
   const hub = [{ id: 7, targa: "AB123CD", marca: "Fiat", modelo: "Ducato", estado: "activo", ficha: { vin: "V1" }, km: { odometro: 500, proximoService: 30000 }, vencimientos: {} }];
   const nuevo = planFlota([], hub).crear[0].data;
+  assert.equal(nuevo.kmGmnl, true);
+  assert.ok(!planFlota([], [{ ...hub[0], km: null }]).crear[0].data.kmGmnl);
   assert.equal(nuevo.marca, "Fiat"); assert.equal(nuevo.vin, "V1"); assert.equal(nuevo.kmActual, 500); assert.equal(nuevo.kmUltimoMantenimiento, 10000);
   const local = { id: "v1", targa: "AB123CD", modelo: "Fiat Ducato", hubId: 7, archivado: false, estado: "DISPONIBLE", kmActual: 400, kmUltimoMantenimiento: 10000, marca: "Fiat", vin: null };
   const act = planFlota([local], hub).actualizar[0];
-  assert.deepEqual(act.campos.sort(), ["kmActual", "vin"]);
+  assert.deepEqual(act.campos.sort(), ["kmActual", "kmGmnl", "vin"]);
+  // si GMNL deja de mandar odometro, el vehiculo vuelve a contar sus km aqui
+  const sinKm = planFlota([{ ...local, kmGmnl: true, kmActual: 500, vin: "V1" }], [{ ...hub[0], km: null }]).actualizar[0];
+  assert.deepEqual(sinKm.data, { kmGmnl: false });
 });
 
 test("documentos: Bollo, Otro documento y la foto tambien se bajan, cada uno a su campo", () => {

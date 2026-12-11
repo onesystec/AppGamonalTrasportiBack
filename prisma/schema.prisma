@@ -307,6 +307,8 @@ model Vehiculo {
   bolloVence            DateTime?          @db.Date
   otroDocKey            String?
   otroDocVence          DateTime?          @db.Date
+  // GMNL manda los km de uso de este vehiculo (tiene odometro base alla). Solo entonces aqui no se cargan a mano ni se cuentan por GPS.
+  kmGmnl                Boolean            @default(false)
   // Ya no esta en la flota del hub: no se borra (los servicios, km y costos siguen en las estadisticas), solo sale de las listas.
   archivado             Boolean            @default(false)
   createdAt             DateTime           @default(now())
