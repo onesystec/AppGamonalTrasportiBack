@@ -40,9 +40,10 @@ export function planWorkers(users, hubWorkers) {
 // ---------------------------------------------------------------------------------------------------------------------------
 // Flota: GMNL Logistic es la fuente principal. Cada vehiculo del hub con "Ver" para Trasporti tiene que existir aqui.
 //  - Se enlaza por hubId (id del hub, no cambia aunque cambie la matricula) y, la primera vez, por matricula.
-//  - El hub manda en: matricula, modelo (marca + modelo), estado, empresa, vencimientos de poliza y revision, y si esta de baja.
-//  - Aqui se queda lo que usan las estadisticas y la operacion: area, grupo, categoria, km, Area C, Mapa. El combustible solo se
-//    completa si falta: cambiarlo cambiaria el costo estimado de los servicios pasados.
+//  - El hub manda en: matricula, modelo (marca + modelo), estado, empresa, vencimientos de poliza y revision, combustible,
+//    categoria de consumo y si esta de baja. Combustible y categoria: si el hub no tiene el dato, se deja el de aqui. Ojo: los dos
+//    cambian el costo estimado de combustible de los servicios (tambien los pasados); en GMNL cada cambio queda registrado.
+//  - Aqui se queda lo que usa la operacion: area, grupo, km, Area C, Mapa.
 //  - Nunca se borra nada. Lo que el hub da de baja (o deja de mostrar a Trasporti) se ARCHIVA: sale de las listas, pero sus
 //    servicios, km y costos siguen contando. Los vehiculos de aqui que nunca se enlazaron no se tocan: solo se informan.
 //  - Freno: si de una vez habria que archivar demasiados, no se archiva ninguno (mejor revisar a mano).
@@ -73,6 +74,10 @@ export function combustibleDesdeHub(v) {
   if (/(benzin|gasolin|nafta|petrol)/.test(n)) return "BENZINA";
   return null;
 }
+
+// Categoria de consumo del hub ("h2_l2") -> la de aqui (H2_L2). Lo que no se reconoce = null (no se cambia).
+const CATEGORIAS_HUB = { auto_furgoncino: "AUTO_FURGONCINO", h1_l1: "H1_L1", h2_l2: "H2_L2", casonato: "CASONATO" };
+export const categoriaDesdeHub = (v) => CATEGORIAS_HUB[txt(v).toLowerCase()] ?? null;
 
 export const empresaDesdeHub = (v) => (!txt(v) ? null : /piazza/i.test(txt(v)) ? "PIAZZA" : "GAMONAL");
 
@@ -124,7 +129,7 @@ export function cambiosDeKm(v, km) {
   return data;
 }
 
-// locales: vehiculos de aqui (sin la ficha interna "Sin asignar"): { id, targa, modelo, combustible, poliza, rTecnica, estado, empresa, hubId, archivado }
+// locales: vehiculos de aqui (sin la ficha interna "Sin asignar"): { id, targa, modelo, combustible, categoria, poliza, rTecnica, estado, empresa, hubId, archivado }
 // hub: respuesta de GET /api/v1/apps/trasporti/vehiculos?todos=1
 export function planFlota(locales, hub, { maxArchivar } = {}) {
   const crear = [];
@@ -158,7 +163,7 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
         hubId, targa,
         data: {
           targa, hubId, modelo: nombreDesdeHub(h) || "Por completar", area: "SIN_ASIGNAR",
-          estado: estadoDesdeHub(h.estado) ?? "DISPONIBLE", combustible: combustibleDesdeHub(h.combustible),
+          estado: estadoDesdeHub(h.estado) ?? "DISPONIBLE", combustible: combustibleDesdeHub(h.combustible), categoria: categoriaDesdeHub(h.categoriaConsumo),
           empresa: empresaDesdeHub(h.empresa) ?? "GAMONAL",
           poliza: dia(h.vencimientos?.seguro) ? fecha(dia(h.vencimientos.seguro)) : null,
           rTecnica: dia(h.vencimientos?.revision) ? fecha(dia(h.vencimientos.revision)) : null,
@@ -183,7 +188,9 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
     // "Fiat Ducato Maxi" aqui y "FIAT DUCATO" en el hub: se considera igual (no se pierde el detalle de aqui).
     if (nombre && !canonTexto(v.modelo).includes(canonTexto(nombre))) data.modelo = nombre;
     const comb = combustibleDesdeHub(h.combustible);
-    if (comb && !v.combustible) data.combustible = comb;
+    if (comb && comb !== v.combustible) data.combustible = comb;
+    const cat = categoriaDesdeHub(h.categoriaConsumo);
+    if (cat && cat !== v.categoria) data.categoria = cat;
     const seguro = dia(h.vencimientos?.seguro);
     if (seguro && seguro !== dia(v.poliza)) data.poliza = fecha(seguro);
     const revision = dia(h.vencimientos?.revision);
@@ -223,12 +230,11 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
 }
 
 // Con la flota en GMNL, estos datos de un vehiculo enlazado (hubId) solo se cambian alli. Devuelve los que el pedido cambiaria.
-// El combustible tambien lo da GMNL: una vez cargado aqui no se cambia a mano (solo se puede completar si esta vacio).
-export const CAMPOS_DEL_HUB = ["targa", "modelo", "estado", "empresa", "poliza", "rTecnica", "combustible", "kmActual", "kmUltimoMantenimiento"];
+// Combustible y categoria de consumo tambien los elige GMNL: aqui solo se ven (aunque esten vacios, se completan alli).
+export const CAMPOS_DEL_HUB = ["targa", "modelo", "estado", "empresa", "poliza", "rTecnica", "combustible", "categoria", "kmActual", "kmUltimoMantenimiento"];
 export function camposDelHubCambiados(vehiculo, data) {
   return CAMPOS_DEL_HUB.filter((c) => {
     if (data?.[c] === undefined) return false;
-    if (c === "combustible" && !vehiculo.combustible) return false;
     if (c === "targa") return normTarga(data.targa) !== normTarga(vehiculo.targa);
     if (c === "poliza" || c === "rTecnica") return dia(data[c]) !== dia(vehiculo[c]);
     if (c === "kmActual" || c === "kmUltimoMantenimiento") return Boolean(vehiculo.kmGmnl) && Number(data[c]) !== Number(vehiculo[c]); // solo si GMNL manda sus km

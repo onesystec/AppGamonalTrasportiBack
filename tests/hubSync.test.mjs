@@ -46,12 +46,22 @@ test("flota: enlaza por matricula la primera vez y el hub manda en modelo, estad
   assert.deepEqual(p.actualizar[0].data, { hubId: 21, estado: "FUERA_DE_SERVICIO", empresa: "PIAZZA", poliza: d("2026-10-27"), rTecnica: d("2027-11-30") });
 });
 
-test("flota: el combustible de aqui no se pisa (cambiaria el costo de los servicios pasados), solo se completa si falta", () => {
-  const p = planFlota([aqui({ id: "v1", targa: "AA111AA", modelo: "Fiat Panda", combustible: "BENZINA", hubId: 1 }), aqui({ id: "v2", targa: "BB222BB", modelo: "Fiat Panda", hubId: 2 })], [
-    hub({ id: 1, targa: "AA111AA", marca: "FIAT", modelo: "PANDA", combustible: "diesel" }),
-    hub({ id: 2, targa: "BB222BB", marca: "FIAT", modelo: "PANDA", combustible: "diesel" }),
+test("flota: combustible y categoria los manda GMNL; si alla estan vacios se deja el de aqui", () => {
+  const p = planFlota([
+    aqui({ id: "v1", targa: "AA111AA", modelo: "Fiat Panda", combustible: "BENZINA", categoria: "AUTO_FURGONCINO", hubId: 1 }),
+    aqui({ id: "v2", targa: "BB222BB", modelo: "Fiat Panda", hubId: 2 }),
+    aqui({ id: "v3", targa: "CC333CC", modelo: "Fiat Panda", combustible: "DIESEL", categoria: "H1_L1", hubId: 3 }),
+    aqui({ id: "v4", targa: "DD444DD", modelo: "Fiat Panda", combustible: "DIESEL", categoria: "H2_L2", hubId: 4 }),
+  ], [
+    hub({ id: 1, targa: "AA111AA", marca: "FIAT", modelo: "PANDA", combustible: "diesel", categoriaConsumo: "h2_l2" }),
+    hub({ id: 2, targa: "BB222BB", marca: "FIAT", modelo: "PANDA", combustible: "diesel", categoriaConsumo: "casonato" }),
+    hub({ id: 3, targa: "CC333CC", marca: "FIAT", modelo: "PANDA", combustible: null, categoriaConsumo: null }),
+    hub({ id: 4, targa: "DD444DD", marca: "FIAT", modelo: "PANDA", combustible: "METANO", categoriaConsumo: "otra" }),
   ]);
-  assert.deepEqual(p.actualizar, [{ id: "v2", targa: "BB222BB", data: { combustible: "DIESEL" }, campos: ["combustible"] }]);
+  assert.deepEqual(p.actualizar.map((a) => [a.targa, a.data]), [
+    ["AA111AA", { combustible: "DIESEL", categoria: "H2_L2" }],
+    ["BB222BB", { combustible: "DIESEL", categoria: "CASONATO" }],
+  ]);
 });
 
 test("flota: un modelo de aqui con mas detalle no se reemplaza, y los vacios del hub no borran nada", () => {
@@ -84,7 +94,7 @@ test("flota: crea lo que falta (area Sin asignar, para completarla aqui) y no cr
     hub({ id: 51, targa: "YY000YY", marca: "", modelo: "", estado: "en_mecanica", vencimientos: { seguro: "2026-11-27", revision: null } }),
   ]);
   assert.deepEqual(p.crear.map((c) => c.targa), ["GX945GX", "YY000YY"]);
-  assert.deepEqual(p.crear[0].data, { targa: "GX945GX", hubId: 37, modelo: "VOLKSWAGEN", area: "SIN_ASIGNAR", estado: "DISPONIBLE", combustible: "DIESEL", empresa: "PIAZZA", poliza: null, rTecnica: null, mostrarEnMapa: true });
+  assert.deepEqual(p.crear[0].data, { targa: "GX945GX", hubId: 37, modelo: "VOLKSWAGEN", area: "SIN_ASIGNAR", estado: "DISPONIBLE", combustible: "DIESEL", categoria: null, empresa: "PIAZZA", poliza: null, rTecnica: null, mostrarEnMapa: true });
   assert.equal(p.crear[1].data.modelo, "Por completar");
   assert.equal(p.crear[1].data.estado, "EN_MANTENIMIENTO");
   assert.deepEqual(p.crear[1].data.poliza, d("2026-11-27"));
@@ -131,11 +141,11 @@ test("edicion aqui: solo se bloquea lo que de verdad cambia de los datos que man
   assert.deepEqual(camposDelHubCambiados(v, { modelo: "Ford Transit Connect", estado: "EN_MANTENIMIENTO", rTecnica: d("2027-01-01") }), ["modelo", "estado", "rTecnica"]);
 });
 
-test("edicion aqui: el combustible que da GMNL se bloquea una vez cargado y solo se completa si esta vacio", () => {
-  const con = { targa: "A", modelo: "M", combustible: "DIESEL" };
-  assert.deepEqual(camposDelHubCambiados(con, { combustible: "DIESEL" }), []);
-  assert.deepEqual(camposDelHubCambiados(con, { combustible: "BENZINA" }), ["combustible"]);
-  assert.deepEqual(camposDelHubCambiados({ ...con, combustible: null }, { combustible: "BENZINA" }), []);
+test("edicion aqui: combustible y categoria de un vehiculo enlazado solo se ven (aunque esten vacios)", () => {
+  const con = { targa: "A", modelo: "M", combustible: "DIESEL", categoria: "H1_L1" };
+  assert.deepEqual(camposDelHubCambiados(con, { combustible: "DIESEL", categoria: "H1_L1" }), []);
+  assert.deepEqual(camposDelHubCambiados(con, { combustible: "BENZINA", categoria: "H2_L2" }), ["combustible", "categoria"]);
+  assert.deepEqual(camposDelHubCambiados({ ...con, combustible: null, categoria: null }, { combustible: "BENZINA", categoria: "CASONATO" }), ["combustible", "categoria"]);
 });
 
 const F1 = "a".repeat(32), F2 = "b".repeat(32);
