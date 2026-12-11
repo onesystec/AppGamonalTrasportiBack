@@ -17,6 +17,13 @@ const toJson = (row) => ({
   updatedAt: row.updatedAt,
 });
 
+// Lo que la oficina cambio a mano en un mes, por chofer: Map(driverId -> { categoria, factor, conduccion, ... }) con null = automatico.
+// Lo usa Pago a choferes (finanzas.service) para calcular lo que de verdad se paga.
+export const getAjustesCategoriaDelMes = async (month) => {
+  const rows = await prisma.categoriaPagoChofer.findMany({ where: { mes: month } });
+  return new Map(rows.map((row) => [row.driverId, toJson(row)]));
+};
+
 export const getCategoriasPagoForActor = async (actor, { month }) => {
   if (!canManageFinance(actor)) throw new AppError("No autorizado", 403);
   if (!month) throw new AppError("Falta el mes", 400);

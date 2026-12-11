@@ -116,7 +116,11 @@ describe("Costos estimados del Resumen (base local)", { skip: !dbOk && "falta GA
     assert.equal(item.kmCombustible, 100);
     assert.equal(item.consumoL100, 8.25);
     assert.equal(item.combustibleTipo, "BENZINA");
-    assert.ok(Math.abs(item.base - (item.tiempoRuta ? item.horasManejo * (item.franja === "DIA" ? tarifas["2026-11"].horaDiaEur : tarifas["2026-11"].horaNocheEur) : (item.km / tarifas["2026-11"].kmBloque) * (item.franja === "DIA" ? tarifas["2026-11"].kmBloqueDiaEur : tarifas["2026-11"].kmBloqueNocheEur))) < 0.02, "el pago de km sale de la tarifa que se informa");
+    // Desde Octubre 2026 el pago es el calculo por categoria (la tarifa lo informa): el servicio lleva la parte que le toca del pago de su chofer.
+    assert.equal(tarifas["2026-11"].pagoPorCategoria, true);
+    assert.equal(tarifas["2026-11"].categoria.conduccionEur, 10);
+    assert.equal(item.pagoPorCategoria, true);
+    assert.ok(item.base > 0 && Math.abs(item.total - (item.base + item.espera + item.reperibilidad)) < 0.02);
     assert.equal(item.esperaHoras > 0 ? Math.round((item.espera / item.esperaHoras) * 100) / 100 : 0, tarifas["2026-11"].esperaHoraEur);
     const sinCat = items.find((i) => i.id === ids.rSinCategoria);
     assert.equal(sinCat.consumoL100, null);

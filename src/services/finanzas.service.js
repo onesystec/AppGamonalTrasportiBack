@@ -29,6 +29,8 @@ import { ensureKmhPago, kmhPagoFor, kmhPagoInfo, pagoAparteFor, VELOCIDADES_PAGO
 import { actorAreaKeys } from "../utils/areaAccess.js";
 import { findEntriesInRange } from "../models/areaCEntry.model.js";
 import { consumoMedioL100, estimarCombustible, getCostosEstimados } from "./costosEstimados.service.js";
+import { calcularCategoriaPago, esNavettaWizz, repartirPorServicio, TARIFAS_CATEGORIA } from "../utils/categoriaPago.js";
+import { getAjustesCategoriaDelMes } from "./categoriaPago.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_LABELS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -388,6 +390,66 @@ const finishPay = (acc) => ({
   choferes: acc.choferes.size,
 });
 
+// ---------------------------------------------------------------- pago por categoria (desde Octubre 2026)
+// Con la tarifa pagoPorCategoria, lo que se paga a cada chofer en el mes es su calculo por categoria (utils/categoriaPago.js) y no la suma del pago de cada
+// servicio. Para que todo lo que trabaja por servicio (dashboard, reportes, Pago a choferes) sume lo mismo, el resultado del chofer se reparte entre sus servicios
+// (repartirPorServicio). El pago antiguo de cada servicio (payOf) sigue calculandose solo como referencia.
+// records: TODOS los servicios pagables del mes (de todas las areas: el pago del chofer depende de todo su mes); viajes: su contexto de viajes compactados.
+const pagoCategoriaDelMes = async (month, records, viajes) => {
+  const choferes = new Map();
+  for (const r of records) {
+    const pay = payOf(r, viajes);
+    const c = choferes.get(r.driverId) ?? { km: 0, salidas: 0, esperaHoras: 0, navettas: 0, kmNavettas: 0, servicios: [] };
+    const kmServicio = pay.modo === "KM" ? (pay.km ?? 0) : 0;
+    const navette = esNavettaWizz(r.client?.nombre);
+    c.km += kmServicio;
+    c.esperaHoras += pay.esperaHoras ?? 0;
+    if (pay.reperibilidad) c.salidas += 1;
+    if (navette) {
+      c.navettas += 1;
+      c.kmNavettas += Number(pay.km) || 0;
+    }
+    c.servicios.push({ id: r.id, km: kmServicio, navette, reperibilidad: Boolean(pay.reperibilidad), esperaHoras: pay.esperaHoras ?? 0, enViaje: Boolean(pay.incluidoEnViaje) });
+    choferes.set(r.driverId, c);
+  }
+  const ids = [...choferes.keys()].filter(Boolean);
+  const [asistencia, ajustes] = await Promise.all([getAttendanceByDriver(ids, month), getAjustesCategoriaDelMes(month)]);
+  const porChofer = new Map();
+  const porServicio = new Map();
+  for (const [driverId, c] of choferes) {
+    // Los mismos numeros que ve la oficina en Pago a choferes (km y espera redondeados a 2 decimales).
+    const calc = calcularCategoriaPago(
+      { km: round2(c.km), salidas: c.salidas, esperaHoras: round2(c.esperaHoras), navettas: c.navettas, kmNavettas: c.kmNavettas, asistencia: asistencia.get(driverId) ?? null },
+      ajustes.get(driverId) ?? {}
+    );
+    porChofer.set(driverId, calc);
+    for (const [id, parte] of repartirPorServicio(calc, c.servicios)) porServicio.set(id, parte);
+  }
+  return { porChofer, porServicio };
+};
+
+// El pago de un servicio con lo que le toca del pago por categoria de su chofer; el antiguo queda en los campos "...Antiguo".
+const conCategoria = (pay, parte) => ({
+  ...pay,
+  pagoBase: parte.base,
+  pagoEspera: parte.espera,
+  pagoReperibilidad: parte.reperibilidad,
+  total: parte.total,
+  totalAntiguo: pay.total,
+  pagoBaseAntiguo: pay.pagoBase,
+  pagoEsperaAntiguo: pay.pagoEspera,
+  pagoReperibilidadAntiguo: pay.pagoReperibilidad,
+  pagoPorCategoria: true,
+});
+
+// Servicios pagables de un mes de TODAS las areas (para calcular el pago por categoria cuando el actor solo ve algunas): { records, viajes }.
+const serviciosDelMesTodasAreas = async (month, driverId) => {
+  const { from, to } = windowFor(month, month);
+  const rows = await findRecordsDetailed({ from, to, driverId });
+  const records = rows.filter((r) => monthOfRecord(r) === month && isPayable(r));
+  return { records, viajes: buildViajeContext(records) };
+};
+
 // ---------------------------------------------------------------- gastos de servicios
 
 // Gastos que se cargan en el formulario del servicio. "Espera" (costoEspera) no entra: es
@@ -502,6 +564,23 @@ export const getFinanzasResumenForActor = async (actor, query) => {
   const prevSame = { combustible: 0, gastos: 0, pago: emptyPay() };
 
   const viajes = buildViajeContext(records);
+
+  // Los meses desde Octubre 2026 se pagan por categoria (ver pagoCategoriaDelMes): el pago a choferes de esos meses es el del calculo por categoria, repartido por
+  // servicio. Solo la oficina ve importes; un Responsable con areas limitadas calcula con todas las areas y suma luego solo lo suyo.
+  const categoriaMeses = new Map();
+  const mesesCategoria = privileged ? [...buckets.keys()].filter((key) => tariffForMonth(key).pagoPorCategoria) : [];
+  if (mesesCategoria.length) {
+    const todas = recordArea === undefined ? { records, viajes } : await findRecordsLite({ from, to }).then((rows) => ({ records: rows, viajes: buildViajeContext(rows) }));
+    for (const key of mesesCategoria) {
+      const delMes = todas.records.filter((r) => romeDay(r.fechaServicio).startsWith(key) && isPayable(r));
+      categoriaMeses.set(key, await pagoCategoriaDelMes(key, delMes, todas.viajes));
+    }
+  }
+  const pagoDe = (r, key) => {
+    const pay = payOf(r, viajes);
+    const parte = categoriaMeses.get(key)?.porServicio.get(r.id);
+    return parte ? conCategoria(pay, parte) : pay;
+  };
   for (const r of records) {
     const day = romeDay(r.fechaServicio);
     const bucket = buckets.get(day.slice(0, 7));
@@ -515,10 +594,10 @@ export const getFinanzasResumenForActor = async (actor, query) => {
     const estimado = privileged && r.combustibles.length === 0 ? numberOr0(r.costoCombustible) : 0;
     bucket.combustibleEstimado += estimado;
     if (day.startsWith(prevMonth) && dayOfMonth(day) <= limitDay) prevSame.combustible += estimado;
-    if (isPayable(r)) addPay(bucket.pago, r, payOf(r, viajes));
+    if (isPayable(r)) addPay(bucket.pago, r, pagoDe(r, day.slice(0, 7)));
     if (day.startsWith(prevMonth) && dayOfMonth(day) <= limitDay) {
       prevSame.gastos += gastosTotal;
-      if (isPayable(r)) addPay(prevSame.pago, r, payOf(r, viajes));
+      if (isPayable(r)) addPay(prevSame.pago, r, pagoDe(r, prevMonth));
     }
   }
   for (const f of fuel) {
@@ -722,7 +801,7 @@ const serviceItem = (record, pay) => ({
 
 // El chofer ve sus horas, sus km y el estado de cada servicio, pero NINGUN importe en dinero (ni su pago, ni las tarifas):
 // los importes de uno no tienen que prestarse a comparaciones con los de otros choferes.
-const MONEY_KEYS = ["pagoBase", "pagoEspera", "pagoReperibilidad", "total", "estimadoSiAprobada", "aDescontar", "neto", "kmhPago", "kmDudoso", "kmRevisar", "aparte", "basico", "pagoAparte", "desglose"];
+const MONEY_KEYS = ["pagoBase", "pagoEspera", "pagoReperibilidad", "total", "totalAntiguo", "pagoBaseAntiguo", "pagoEsperaAntiguo", "pagoReperibilidadAntiguo", "categoriaPago", "estimadoSiAprobada", "aDescontar", "neto", "kmhPago", "kmDudoso", "kmRevisar", "aparte", "basico", "pagoAparte", "desglose"];
 const withoutMoney = (row) => {
   const clean = Object.fromEntries(Object.entries(row).filter(([key]) => !MONEY_KEYS.includes(key)));
   // Los trabajos adicionales: el chofer ve cuantos y cuantas horas, no el importe.
@@ -804,6 +883,8 @@ const newPayEntry = (driverId, nombre) => ({
   salidasReperibilidad: 0,
   salidasNoche: 0,
   total: 0,
+  // Con el pago por categoria: lo que daba el calculo antiguo (por servicio), solo de referencia.
+  totalAntiguo: 0,
   serviciosSinDato: 0,
   // Servicios cuyo circuito tiene muchos mas km que los planificados (revisar la ruta antes de pagar).
   kmRevisar: [],
@@ -863,8 +944,21 @@ export const getPagosChoferesForActor = async (actor, query) => {
   const viajes = buildViajeContext(records);
   // Viajes sin circuito: se calcula en segundo plano para que la proxima vez ya tengan los km (no hace esperar esta consulta).
   for (const viaje of viajes.values()) if (viaje.sinCircuito) void ensureCircuitSafe(viaje.holderId);
+
+  // Desde Octubre 2026 lo que se paga es el calculo por categoria (ver pagoCategoriaDelMes): cada servicio lleva la parte que le toca; el calculo antiguo queda de referencia.
+  let categoria = null;
+  if (privileged && tarifaMes.pagoPorCategoria) {
+    // Un Responsable solo ve algunas areas, pero el pago de un chofer depende de todo su mes: se calcula con todas y luego se muestra lo suyo.
+    const restringido = actorAreaKeys(actor) !== null;
+    const base = restringido ? await serviciosDelMesTodasAreas(month, driverId) : { records, viajes };
+    categoria = await pagoCategoriaDelMes(month, base.records, base.viajes);
+  }
+  const pagos = new Map();
   for (const r of records) {
-    const pay = payOf(r, viajes);
+    const pagoAntiguo = payOf(r, viajes);
+    const parte = categoria?.porServicio.get(r.id);
+    const pay = parte ? conCategoria(pagoAntiguo, parte) : pagoAntiguo;
+    pagos.set(r.id, pay);
     addPay(total, r, pay);
     const entry = byDriver.get(r.driverId) ?? newPayEntry(r.driverId, r.driver ? `${r.driver.nombre} ${r.driver.apellido}` : "Sin chofer");
     entry.servicios += 1;
@@ -882,10 +976,11 @@ export const getPagosChoferesForActor = async (actor, query) => {
     entry.horasManejo += pay.horasManejo ?? 0;
     entry.esperaHoras += pay.esperaHoras;
     entry.esperaPendienteHoras += pay.esperaPendienteHoras ?? 0;
-    entry.pagoBase += pay.pagoBase;
-    entry.pagoEspera += pay.pagoEspera;
-    entry.pagoReperibilidad += pay.pagoReperibilidad;
-    addDesglose(entry.desglose, pay, tarifaMes);
+    // El desglose y estas tres piezas describen el calculo antiguo (por servicio); el pago por categoria va en el total y en cada servicio.
+    entry.pagoBase += pagoAntiguo.pagoBase;
+    entry.pagoEspera += pagoAntiguo.pagoEspera;
+    entry.pagoReperibilidad += pagoAntiguo.pagoReperibilidad;
+    addDesglose(entry.desglose, pagoAntiguo, tarifaMes);
     if (pay.reperibilidad) entry.salidasReperibilidad += 1;
     if (pay.reperibilidad === "NOCHE") entry.salidasNoche += 1;
     if (pay.fueraHorario && !pay.incluidoEnViaje) {
@@ -899,6 +994,7 @@ export const getPagosChoferesForActor = async (actor, query) => {
     }
     if (pay.kmDudoso) entry.kmRevisar.push({ id: r.id, codigo: r.codigo, destino: r.destinazione, km: pay.km, kmPlan: pay.kmPlan });
     entry.total += pay.total;
+    entry.totalAntiguo += pagoAntiguo.total;
     if (["SIN_DATO", "TRASPASO_SIN_KM", "VIAJE_SIN_CIRCUITO"].includes(pay.kmFuente)) entry.serviciosSinDato += 1;
     byDriver.set(r.driverId, entry);
   }
@@ -917,6 +1013,7 @@ export const getPagosChoferesForActor = async (actor, query) => {
     entry.horas += a.horasDia + a.horasNoche;
     entry.adicionales = { count: a.count, horas: round2(a.horasDia + a.horasNoche), pago: round2(pago) };
     entry.total += pago;
+    entry.totalAntiguo += pago;
     total.total += pago;
     total.base += pago;
     total.choferes.add(a.driverId);
@@ -947,6 +1044,12 @@ export const getPagosChoferesForActor = async (actor, query) => {
         pagoEspera: round2(e.pagoEspera),
         pagoReperibilidad: round2(e.pagoReperibilidad),
         total: totalPago,
+        // Con el pago por categoria: el calculo del chofer (categoria, factor, resultado) y lo que daba el antiguo.
+        pagoPorCategoria: categoria ? true : false,
+        totalAntiguo: round2(e.totalAntiguo),
+        categoriaPago: categoria?.porChofer.has(e.driverId)
+          ? (({ categoria: cat, categoriaLabel, factor, resultado }) => ({ categoria: cat, categoriaLabel, factor, resultado }))(categoria.porChofer.get(e.driverId))
+          : null,
         desglose: desgloseFinal(e, tariff, kmhPagoInfo(e.driverId, month, tariff.kmBloque).valor),
         // Dias del mes: trabajados, sin justificar y justificados. Informativo: no cambia el importe.
         asistencia: asistencia.get(e.driverId) ?? null,
@@ -964,7 +1067,7 @@ export const getPagosChoferesForActor = async (actor, query) => {
     total: finishPay(total),
     porChofer,
     servicios: showItems
-      ? records.map((r) => serviceItem(r, payOf(r, viajes))).sort((a, b) => b.fecha - a.fecha)
+      ? records.map((r) => serviceItem(r, pagos.get(r.id) ?? payOf(r, viajes))).sort((a, b) => b.fecha - a.fecha)
       : null,
   };
   return privileged ? result : redactPagosForChofer(result);
@@ -992,13 +1095,21 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
     const records = rows.filter((r) => monthOfRecord(r) === month && isPayable(r));
     const viajes = buildViajeContext(records);
     const tarifa = tariffForMonth(month);
+    // Desde Octubre 2026: el pago es el calculo por categoria, repartido entre los servicios de cada chofer (ver pagoCategoriaDelMes).
+    let categoria = null;
+    if (tarifa.pagoPorCategoria) {
+      const base = areaKeys !== undefined ? await serviciosDelMesTodasAreas(month) : { records, viajes };
+      categoria = await pagoCategoriaDelMes(month, base.records, base.viajes);
+    }
     const extra = await approvedByDriverForMonth(month, { areaKeys });
     let adicionales = 0;
     for (const a of extra.values()) adicionales += a.horasDia * tarifa.horaDiaEur + a.horasNoche * tarifa.horaNocheEur;
     return {
       month,
       items: records.map((r) => {
-        const pay = payOf(r, viajes);
+        const pagoAntiguo = payOf(r, viajes);
+        const parte = categoria?.porServicio.get(r.id);
+        const pay = parte ? conCategoria(pagoAntiguo, parte) : pagoAntiguo;
         // Combustible aproximado: los km que se pagan (un viaje compactado cuenta una sola vez) x el consumo medio de la categoria del vehiculo x el precio del litro de su combustible (benzina o diesel).
         const kmCombustible = pay.incluidoEnViaje ? 0 : kmOfPay(r, pay);
         const fuel = pay.incluidoEnViaje
@@ -1007,6 +1118,8 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
         return {
           id: r.id,
           total: pay.total,
+          // Con el pago por categoria: lo que daba el calculo antiguo (solo referencia).
+          ...(parte ? { pagoPorCategoria: true, totalAntiguo: pagoAntiguo.total } : {}),
           // Las tres piezas del pago: km (base), horas de espera y reperibilidad.
           base: pay.pagoBase,
           espera: pay.pagoEspera,
@@ -1065,6 +1178,9 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
             esperaHoraEur: t.esperaHoraEur,
             reperibilidadEur: t.reperibilidad?.extraEur ?? null,
             tiempoRutaHastaKm: t.tiempoRutaHastaKm ?? null,
+            // Pago por categoria: conduccion = km / factor x conduccionEur, reperibilidad y espera a tarifa fija (utils/categoriaPago.js).
+            pagoPorCategoria: Boolean(t.pagoPorCategoria),
+            ...(t.pagoPorCategoria ? { categoria: { conduccionEur: TARIFAS_CATEGORIA.conduccionEur, reperibilidadEur: TARIFAS_CATEGORIA.reperibilidadEur, esperaEur: TARIFAS_CATEGORIA.esperaEur } } : {}),
           },
         ];
       })

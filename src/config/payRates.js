@@ -26,6 +26,10 @@ import { festivosDelAnio } from "../utils/feriadosIt.js";
 //    DHL y AB x2), no los del circuito del sistema ni los reales que declare el chofer. Los km de los viajes compactados y traspasos salen del circuito
 //    ESTANDAR (siempre con peajes): marcar "sin peaje" no cambia lo que se paga por km. En cambio el tiempo de ruta de los servicios cortos (menos de
 //    tiempoRutaHastaKm) es el del circuito segun lo declarado: quien hace el tramo "sin peaje" tarda mas y se le paga ese tiempo.
+//  - pagoPorCategoria: lo que se paga a cada chofer en el mes es el CALCULO POR CATEGORIA (utils/categoriaPago.js: Junior, Senior o Master segun sus km,
+//    conduccion = km / factor x 10, reperibilita, esperas y bonos, con lo que la oficina haya ajustado a mano). El calculo por servicio de arriba (horas o bloques
+//    de km, con el plus de noche) sigue calculandose, pero solo como referencia ("calculo antiguo"). Cada servicio recibe la parte que le toca del pago del chofer
+//    (ver repartirPorServicio) para que el dashboard y los reportes por servicio sumen lo mismo que Pago a choferes.
 //  - jornadaDesdeInicioFin: las horas de dia/noche se recalculan del inicio y fin declarados con la
 //    banda de esta tarifa (en vez de usar lo guardado al cargar la jornada).
 export const PAY_TARIFFS = [
@@ -59,6 +63,7 @@ export const PAY_TARIFFS = [
     pagoKmPlanificado: true,
     esperaAprobada: true,
     salidaPlanificada: true,
+    pagoPorCategoria: true,
   },
 ];
 
