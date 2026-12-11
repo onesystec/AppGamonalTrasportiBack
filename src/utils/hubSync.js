@@ -172,10 +172,12 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
 }
 
 // Con la flota en GMNL, estos datos de un vehiculo enlazado (hubId) solo se cambian alli. Devuelve los que el pedido cambiaria.
-export const CAMPOS_DEL_HUB = ["targa", "modelo", "estado", "empresa", "poliza", "rTecnica"];
+// El combustible tambien lo da GMNL: una vez cargado aqui no se cambia a mano (solo se puede completar si esta vacio).
+export const CAMPOS_DEL_HUB = ["targa", "modelo", "estado", "empresa", "poliza", "rTecnica", "combustible"];
 export function camposDelHubCambiados(vehiculo, data) {
   return CAMPOS_DEL_HUB.filter((c) => {
     if (data?.[c] === undefined) return false;
+    if (c === "combustible" && !vehiculo.combustible) return false;
     if (c === "targa") return normTarga(data.targa) !== normTarga(vehiculo.targa);
     if (c === "poliza" || c === "rTecnica") return dia(data[c]) !== dia(vehiculo[c]);
     return txt(String(data[c] ?? "")) !== txt(String(vehiculo[c] ?? ""));

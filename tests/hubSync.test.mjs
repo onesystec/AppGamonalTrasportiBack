@@ -130,3 +130,10 @@ test("edicion aqui: solo se bloquea lo que de verdad cambia de los datos que man
   assert.deepEqual(camposDelHubCambiados(v, { targa: "fm 342 hy", modelo: "FORD TRANSIT", poliza: d("2026-10-27"), area: "DHL", kmActual: 10 }), []);
   assert.deepEqual(camposDelHubCambiados(v, { modelo: "Ford Transit Connect", estado: "EN_MANTENIMIENTO", rTecnica: d("2027-01-01") }), ["modelo", "estado", "rTecnica"]);
 });
+
+test("edicion aqui: el combustible que da GMNL se bloquea una vez cargado y solo se completa si esta vacio", () => {
+  const con = { targa: "A", modelo: "M", combustible: "DIESEL" };
+  assert.deepEqual(camposDelHubCambiados(con, { combustible: "DIESEL" }), []);
+  assert.deepEqual(camposDelHubCambiados(con, { combustible: "BENZINA" }), ["combustible"]);
+  assert.deepEqual(camposDelHubCambiados({ ...con, combustible: null }, { combustible: "BENZINA" }), []);
+});
