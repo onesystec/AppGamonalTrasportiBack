@@ -290,6 +290,23 @@ model Vehiculo {
   empresa               EmpresaVehiculo    @default(GAMONAL)
   // Enlace con GMNL Logistic, la fuente principal de la flota (ver hubSync.service.js): id del vehiculo en el hub.
   hubId                 Int?               @unique
+  // Ficha del vehiculo que llega de GMNL Logistic (solo lectura aqui, la actualiza hubSync.service.js): marca, tipo, ano, VIN, codigo interno, notas,
+  // titular y seguro, y los dos documentos extra (Bollo y "Otro documento") con su vencimiento. El Libreto y la Assicurazione ya tenian columna.
+  marca                 String?
+  tipo                  String?
+  anio                  Int?
+  vin                   String?
+  codigo                String?
+  notas                 String?
+  estadoNota            String?
+  fechaCompra           DateTime?          @db.Date
+  titular               String?
+  companiaSeguro        String?
+  estadoCobertura       String?
+  bolloKey              String?
+  bolloVence            DateTime?          @db.Date
+  otroDocKey            String?
+  otroDocVence          DateTime?          @db.Date
   // Ya no esta en la flota del hub: no se borra (los servicios, km y costos siguen en las estadisticas), solo sale de las listas.
   archivado             Boolean            @default(false)
   createdAt             DateTime           @default(now())

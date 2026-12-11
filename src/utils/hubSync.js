@@ -1,3 +1,5 @@
+import { TAGLIANDO_INTERVALO_KM } from "../config/vencimientos.js";
+
 // Sincronizacion hub -> Trasporti (el hub manda). Funciones puras: se prueban sin base de datos ni red.
 // Personas: se enlaza por correo, NUNCA se duplica ni se crea a nadie (faltan contrasena, fecha de nacimiento...) y nunca se da de baja.
 // Vehiculos: GMNL Logistic es la fuente principal de la flota (ver planFlota mas abajo).
@@ -78,6 +80,48 @@ export const nombreDesdeHub = (h) => [txt(h.marca), txt(h.modelo)].filter(Boolea
 
 export const dadoDeBaja = (h) => h.activo === false || txt(h.estado) === "baja";
 
+
+// Ficha del vehiculo que manda GMNL (solo lectura aqui). Si el hub es viejo y no trae "ficha", no se toca nada.
+const textoONull = (v) => (txt(v) ? txt(v) : null);
+const enteroONull = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 && v !== null && v !== "" ? Number(v) : null);
+export function fichaDesdeHub(h) {
+  if (!h?.ficha) return null;
+  const f = h.ficha;
+  const f2 = dia(f.fechaCompra);
+  const bollo = dia(h.vencimientos?.bollo);
+  const otro = dia(h.vencimientos?.otro);
+  return {
+    marca: textoONull(h.marca), tipo: textoONull(h.tipo), anio: enteroONull(h.anio),
+    vin: textoONull(f.vin), codigo: textoONull(f.codigo), notas: textoONull(f.notas), estadoNota: textoONull(f.estadoNota),
+    fechaCompra: f2 ? fecha(f2) : null, titular: textoONull(f.titular), companiaSeguro: textoONull(f.companiaSeguro), estadoCobertura: textoONull(f.estadoCobertura),
+    bolloVence: bollo ? fecha(bollo) : null, otroDocVence: otro ? fecha(otro) : null,
+  };
+}
+const CAMPOS_FICHA = ["marca", "tipo", "anio", "vin", "codigo", "notas", "estadoNota", "titular", "companiaSeguro", "estadoCobertura"];
+const CAMPOS_FICHA_FECHA = ["fechaCompra", "bolloVence", "otroDocVence"];
+export function cambiosDeFicha(v, ficha) {
+  const data = {};
+  if (!ficha) return data;
+  for (const c of CAMPOS_FICHA) if ((ficha[c] ?? null) !== (v[c] ?? null)) data[c] = ficha[c];
+  for (const c of CAMPOS_FICHA_FECHA) if ((dia(ficha[c]) ?? null) !== (dia(v[c]) ?? null)) data[c] = ficha[c];
+  return data;
+}
+
+// Km de uso: GMNL manda el odometro y el proximo service. Solo es del vehiculo (Mecanica): los km de cada servicio no se tocan.
+// Sin odometro en GMNL no se cambia nada. kmUltimoMantenimiento sale del proximo service (el tagliando es cada TAGLIANDO_INTERVALO_KM km).
+export function cambiosDeKm(v, km) {
+  const data = {};
+  if (!km) return data;
+  const odo = Number(km.odometro);
+  if (km.odometro != null && Number.isFinite(odo) && odo >= 0 && Math.round(Number(v.kmActual ?? -1) * 10) !== Math.round(odo * 10)) data.kmActual = odo;
+  const prox = Number(km.proximoService);
+  if (km.proximoService != null && Number.isFinite(prox) && prox > 0) {
+    const ultimo = Math.max(0, prox - TAGLIANDO_INTERVALO_KM);
+    if (Math.round(Number(v.kmUltimoMantenimiento ?? -1)) !== Math.round(ultimo)) data.kmUltimoMantenimiento = ultimo;
+  }
+  return data;
+}
+
 // locales: vehiculos de aqui (sin la ficha interna "Sin asignar"): { id, targa, modelo, combustible, poliza, rTecnica, estado, empresa, hubId, archivado }
 // hub: respuesta de GET /api/v1/apps/trasporti/vehiculos?todos=1
 export function planFlota(locales, hub, { maxArchivar } = {}) {
@@ -117,6 +161,8 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
           poliza: dia(h.vencimientos?.seguro) ? fecha(dia(h.vencimientos.seguro)) : null,
           rTecnica: dia(h.vencimientos?.revision) ? fecha(dia(h.vencimientos.revision)) : null,
           mostrarEnMapa: true,
+          ...(fichaDesdeHub(h) ?? {}),
+          ...cambiosDeKm({}, h.km),
         },
       });
       continue;
@@ -143,6 +189,7 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
     if (estado && estado !== v.estado) data.estado = estado;
     const empresa = empresaDesdeHub(h.empresa);
     if (empresa && empresa !== v.empresa) data.empresa = empresa;
+    Object.assign(data, cambiosDeFicha(v, fichaDesdeHub(h)), cambiosDeKm(v, h.km));
     if (dadoDeBaja(h)) {
       if (!v.archivado) archivar.push({ id: v.id, targa: normTarga(v.targa), motivo: "dado de baja en GMNL" });
     } else if (v.archivado) {
@@ -173,25 +220,29 @@ export function planFlota(locales, hub, { maxArchivar } = {}) {
 
 // Con la flota en GMNL, estos datos de un vehiculo enlazado (hubId) solo se cambian alli. Devuelve los que el pedido cambiaria.
 // El combustible tambien lo da GMNL: una vez cargado aqui no se cambia a mano (solo se puede completar si esta vacio).
-export const CAMPOS_DEL_HUB = ["targa", "modelo", "estado", "empresa", "poliza", "rTecnica", "combustible"];
+export const CAMPOS_DEL_HUB = ["targa", "modelo", "estado", "empresa", "poliza", "rTecnica", "combustible", "kmActual", "kmUltimoMantenimiento"];
 export function camposDelHubCambiados(vehiculo, data) {
   return CAMPOS_DEL_HUB.filter((c) => {
     if (data?.[c] === undefined) return false;
     if (c === "combustible" && !vehiculo.combustible) return false;
     if (c === "targa") return normTarga(data.targa) !== normTarga(vehiculo.targa);
     if (c === "poliza" || c === "rTecnica") return dia(data[c]) !== dia(vehiculo[c]);
+    if (c === "kmActual" || c === "kmUltimoMantenimiento") return Number(data[c]) !== Number(vehiculo[c]);
     return txt(String(data[c] ?? "")) !== txt(String(vehiculo[c] ?? ""));
   });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Documentos: el Libretto y el Seguro de GMNL son el Libreto y la Assicurazione de aqui. El hub da una firma (md5) de cada archivo en
+// Documentos y foto: el Libretto y el Seguro de GMNL son el Libreto y la Assicurazione de aqui; el Bollo y "Otro documento" tienen su propio lugar y la foto es la imagen. El hub da una firma (md5) de cada archivo en
 // vehiculos[].documentos y el archivo se baja aparte solo cuando la firma cambia. La firma queda en la key del archivo
 // ("vehiculos/<id>/libreto-gmnl-<firma>.pdf"), asi se sabe que version se tiene sin guardar nada mas.
 //  - Si GMNL no tiene el archivo, no se toca el de aqui (nunca se borra nada por faltar alla).
 export const DOCS_DEL_HUB = [
-  { hub: "libretto", sub: "libreto", campo: "libretoKey" },
-  { hub: "seguro", sub: "assicurazione", campo: "assicurazioneKey" },
+  { hub: "libretto", sub: "libreto", campo: "libretoKey", ruta: "documentos/libretto" },
+  { hub: "seguro", sub: "assicurazione", campo: "assicurazioneKey", ruta: "documentos/seguro" },
+  { hub: "bollo", sub: "bollo", campo: "bolloKey", ruta: "documentos/bollo" },
+  { hub: "otro", sub: "otro", campo: "otroDocKey", ruta: "documentos/otro" },
+  { hub: "foto", sub: "imagen", campo: "imagenKey", ruta: "foto" },
 ];
 export const MAX_DOC_BYTES = 5 * 1024 * 1024;
 const EXT_DOC = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
@@ -200,7 +251,7 @@ export const extDeDoc = (mime) => EXT_DOC[txt(mime).toLowerCase()] ?? null;
 export const firmaDeKey = (key) => /-gmnl-([a-f0-9]{32})\.[a-z]+$/.exec(txt(key))?.[1] ?? null;
 export const claveDocHub = (vehiculoId, sub, firma, mime) => `vehiculos/${vehiculoId}/${sub}-gmnl-${firma}.${extDeDoc(mime)}`;
 
-// locales: { id, hubId, archivado, libretoKey, assicurazioneKey }; hub: vehiculos[] con documentos { libretto, seguro }
+// locales: { id, hubId, archivado, libretoKey, assicurazioneKey, bolloKey, otroDocKey, imagenKey }; hub: vehiculos[] con documentos { libretto, seguro, bollo, otro } y foto
 export function planDocs(locales, hub) {
   const porHubId = new Map(locales.filter((v) => v.hubId != null).map((v) => [Number(v.hubId), v]));
   const descargar = [];
@@ -209,13 +260,13 @@ export function planDocs(locales, hub) {
     const v = porHubId.get(Number(h.id));
     if (!v || v.archivado) continue;
     for (const d of DOCS_DEL_HUB) {
-      const doc = h.documentos?.[d.hub];
+      const doc = d.hub === "foto" ? h.foto : h.documentos?.[d.hub];
       if (!doc) continue; // GMNL no tiene el archivo: se queda el de aqui
       const firma = txt(doc.firma).toLowerCase();
       if (!/^[a-f0-9]{32}$/.test(firma) || !extDeDoc(doc.mime)) { omitidos.push({ vehiculoId: v.id, documento: d.hub, motivo: "firma o tipo de archivo no valido" }); continue; }
       if (Number(doc.bytes) > MAX_DOC_BYTES * 1.4) { omitidos.push({ vehiculoId: v.id, documento: d.hub, motivo: "archivo demasiado grande" }); continue; }
       if (firmaDeKey(v[d.campo]) === firma) continue; // ya esta al dia
-      descargar.push({ id: v.id, hubId: Number(h.id), documento: d.hub, sub: d.sub, campo: d.campo, firma, mime: txt(doc.mime).toLowerCase(), keyAnterior: v[d.campo] ?? null });
+      descargar.push({ id: v.id, hubId: Number(h.id), documento: d.hub, ruta: d.ruta, sub: d.sub, campo: d.campo, firma, mime: txt(doc.mime).toLowerCase(), keyAnterior: v[d.campo] ?? null });
     }
   }
   return { descargar, omitidos };

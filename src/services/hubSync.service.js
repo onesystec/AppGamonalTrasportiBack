@@ -38,7 +38,9 @@ const pedir = async (recurso) => {
 const vehiculosDeAqui = () =>
   prisma.vehiculo.findMany({
     where: { NOT: { targa: SIN_ASIGNAR_TARGA } },
-    select: { id: true, targa: true, modelo: true, combustible: true, poliza: true, rTecnica: true, estado: true, empresa: true, hubId: true, archivado: true, libretoKey: true, assicurazioneKey: true },
+    select: { id: true, targa: true, modelo: true, combustible: true, poliza: true, rTecnica: true, estado: true, empresa: true, hubId: true, archivado: true, libretoKey: true, assicurazioneKey: true, bolloKey: true, otroDocKey: true, imagenKey: true,
+      kmActual: true, kmUltimoMantenimiento: true, marca: true, tipo: true, anio: true, vin: true, codigo: true, notas: true, estadoNota: true,
+      fechaCompra: true, titular: true, companiaSeguro: true, estadoCobertura: true, bolloVence: true, otroDocVence: true },
   });
 
 const calcularFlota = async () => {
@@ -85,7 +87,7 @@ const aplicarDocs = async (docs) => {
   let actualizados = 0;
   for (const d of docs.descargar) {
     try {
-      const res = await fetch(hubAppUrl(env.HUB_URL, "trasporti", `vehiculos/${d.hubId}/documentos/${d.documento}`), {
+      const res = await fetch(hubAppUrl(env.HUB_URL, "trasporti", `vehiculos/${d.hubId}/${d.ruta}`), {
         headers: { "X-Integration-Key": claveSync() },
         signal: AbortSignal.timeout(DOC_TIMEOUT_MS),
       });

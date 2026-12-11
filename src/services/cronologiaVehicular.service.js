@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { AppError } from "../utils/AppError.js";
+import { estimarHabitual, HABITUAL_DIAS } from "../utils/choferHabitual.js";
 
 const driverSelect = { id: true, nombre: true, apellido: true };
 const vehicleSelect = { targa: true, modelo: true };
@@ -139,4 +140,31 @@ export const declararVehiculo = async (actor, { vehicleId, continuar }) => {
       if (error.code !== "P2034" || attempt >= 2) throw error;
     }
   }
+};
+
+// Chofer habitual de un vehiculo (ver utils/choferHabitual.js) con los servicios y declaraciones de los ultimos HABITUAL_DIAS dias.
+export const choferHabitualDeVehiculo = async (vehicle, now = new Date(), db = prisma) => {
+  const desde = new Date(now.getTime() - HABITUAL_DIAS * 24 * 60 * 60 * 1000);
+  const [records, declarations] = await Promise.all([
+    db.record.findMany({
+      where: {
+        driver: { correoElectronico: { not: SIN_ASIGNAR_CORREO } },
+        estado: { in: ["IN_CONSEGNA", "RITIRATO", "CONSEGNATO"] },
+        AND: [
+          { OR: [{ vehicleId: vehicle.id }, { vehiculoFinalId: vehicle.id }] },
+          { OR: [{ fechaRetiro: { gte: desde, lte: now } }, { horaInicioReal: { gte: desde, lte: now } }, { traspasoHora: { gte: desde, lte: now } }] },
+        ],
+      },
+      select: { driver: { select: driverSelect }, horaInicioReal: true, traspasoHora: true, fechaRetiro: true },
+    }),
+    db.declaracionVehiculo.findMany({
+      where: { fecha: { gte: desde, lte: now }, targa: { equals: vehicle.targa, mode: "insensitive" }, driver: { correoElectronico: { not: SIN_ASIGNAR_CORREO } } },
+      select: { fecha: true, driver: { select: driverSelect } },
+    }),
+  ]);
+  const eventos = [
+    ...records.map((r) => ({ driver: r.driver, fecha: r.traspasoHora ?? r.horaInicioReal ?? r.fechaRetiro })),
+    ...declarations.map((d) => ({ driver: d.driver, fecha: d.fecha })),
+  ];
+  return estimarHabitual(eventos);
 };

@@ -52,6 +52,7 @@ import { deleteObject, getSignedUrlForKey, uploadObject } from "./storage.servic
 import { getVehicleLivePositions } from "./velocityFleet.service.js";
 import { findOnesystecVehicleIdByPlate, getOnesystecLivePositions, listOnesystecVehicles, isOnesystecConfigured } from "./onesystec.service.js";
 import { syncVehicleKm } from "./vehicleKm.service.js";
+import { choferHabitualDeVehiculo } from "./cronologiaVehicular.service.js";
 import { compressImage } from "../utils/imageProcessor.js";
 import { pointInPolygon } from "../utils/pointInPolygon.js";
 import { AppError } from "../utils/AppError.js";
@@ -61,6 +62,8 @@ import { camposDelHubCambiados, flotaDesdeHub } from "../utils/hubSync.js";
 // GMNL Logistic es la fuente principal de la flota cuando la sincronizacion esta encendida (HUB_SYNC=1, ver hubSync.service.js).
 const flotaEnGmnl = () => flotaDesdeHub(env);
 const EN_GMNL = "Los vehiculos se gestionan en GMNL Logistic";
+// Vehiculo enlazado con GMNL: sus km de uso (odometro y proximo service) los manda GMNL. Los km de cada servicio no dependen de esto.
+const kmEnGmnl = (vehicle) => flotaEnGmnl() && vehicle.hubId != null;
 
 const FILE_FIELDS = ["imagen", "libreto", "assicurazione"];
 
@@ -95,6 +98,22 @@ const toResponse = async (vehicle) => ({
   imagenUrl: vehicle.imagenKey ? await getSignedUrlForKey(vehicle.imagenKey) : null,
   libretoUrl: vehicle.libretoKey ? await getSignedUrlForKey(vehicle.libretoKey) : null,
   assicurazioneUrl: vehicle.assicurazioneKey ? await getSignedUrlForKey(vehicle.assicurazioneKey) : null,
+  bolloUrl: vehicle.bolloKey ? await getSignedUrlForKey(vehicle.bolloKey) : null,
+  otroDocUrl: vehicle.otroDocKey ? await getSignedUrlForKey(vehicle.otroDocKey) : null,
+  bolloVence: vehicle.bolloVence ? vehicle.bolloVence.toISOString().slice(0, 10) : null,
+  otroDocVence: vehicle.otroDocVence ? vehicle.otroDocVence.toISOString().slice(0, 10) : null,
+  // Ficha que llega de GMNL Logistic (solo lectura aqui).
+  marca: vehicle.marca ?? null,
+  tipo: vehicle.tipo ?? null,
+  anio: vehicle.anio ?? null,
+  vin: vehicle.vin ?? null,
+  codigo: vehicle.codigo ?? null,
+  notas: vehicle.notas ?? null,
+  estadoNota: vehicle.estadoNota ?? null,
+  fechaCompra: vehicle.fechaCompra ? vehicle.fechaCompra.toISOString().slice(0, 10) : null,
+  titular: vehicle.titular ?? null,
+  companiaSeguro: vehicle.companiaSeguro ?? null,
+  estadoCobertura: vehicle.estadoCobertura ?? null,
   area: vehicle.area,
   grupo: vehicle.grupo,
   estado: vehicle.estado,
@@ -116,6 +135,7 @@ const toResponse = async (vehicle) => ({
   // Enlazado con GMNL Logistic: con la sincronizacion encendida, matricula, modelo, estado, empresa y vencimientos se editan alli.
   hubId: vehicle.hubId ?? null,
   gestionadoEnGmnl: vehicle.hubId != null && flotaEnGmnl(),
+  kmEnGmnl: vehicle.hubId != null && flotaEnGmnl(),
   createdAt: vehicle.createdAt,
   updatedAt: vehicle.updatedAt,
   // Solo viene cuando la consulta incluyo los choferes (lista de vehiculos).
@@ -178,7 +198,10 @@ export const getVehicleByIdForActor = async (id, actor) => {
   if (actor?.cargo === "CHOFER" && !(await driverCanSeeVehicle(actor.id, id))) {
     throw new AppError("No tienes permisos para ver este vehiculo", 403);
   }
-  return toResponse(vehicle);
+  const respuesta = await toResponse(vehicle);
+  // Solo en la ficha (no en la lista): quien mas lo uso en los ultimos 90 dias segun la cronologia. Si falla, la ficha sale igual.
+  if (actor?.cargo !== "CHOFER") respuesta.choferHabitual = await choferHabitualDeVehiculo(vehicle).catch(() => null);
+  return respuesta;
 };
 
 // Mostrar u ocultar en el Mapa varios vehiculos a la vez. Ocultar un vehiculo solo lo saca del Mapa: los avisos de Area C y de velocidad siguen.
@@ -199,8 +222,8 @@ export const updateVehicleForActor = async (id, data, files) => {
   }
 
   // Libreto y Assicurazione llegan de GMNL (Libretto y Seguro): en un vehiculo enlazado se suben alli.
-  if (flotaEnGmnl() && vehicle.hubId != null && (files?.libreto?.[0] || files?.assicurazione?.[0])) {
-    throw new AppError(`${EN_GMNL}: el Libreto y la Assicurazione se suben alli (Documentos > Libretto / Seguro) y llegan aqui solos.`, 409);
+  if (flotaEnGmnl() && vehicle.hubId != null && (files?.libreto?.[0] || files?.assicurazione?.[0] || files?.imagen?.[0])) {
+    throw new AppError(`${EN_GMNL}: la foto, el Libreto y la Assicurazione se suben alli (Documentos > Libretto / Seguro) y llegan aqui solos.`, 409);
   }
 
   const payload = { ...data };
@@ -236,6 +259,7 @@ export const registerKmForActor = async (id, data, actorId) => {
   if (!vehicle) {
     throw new AppError("Vehiculo no encontrado", 404);
   }
+  if (kmEnGmnl(vehicle)) throw new AppError(`${EN_GMNL}: los km y el proximo service se cargan alli y llegan aqui solos.`, 409);
 
   const fecha = data.fechaUltimoMantenimiento;
   if (fecha && fecha > romeDay()) throw new AppError("La fecha del tagliando no puede ser futura", 400, { fechaUltimoMantenimiento: ["No puede ser futura"] });
@@ -294,6 +318,8 @@ export const registerKmForActor = async (id, data, actorId) => {
 export const refreshVehicleKmForActor = async (id) => {
   const vehicle = await findVehicleById(id);
   if (!vehicle) throw new AppError("Vehiculo no encontrado", 404);
+  // Con GMNL los km llegan del hub: no se cuenta el GPS aqui.
+  if (kmEnGmnl(vehicle)) return { vehicle: await toResponse(vehicle), gps: { estado: "GMNL", pendientes: 0, kmGps: 0 } };
   const gps = await syncVehicleKm(id, { maxCalls: 25, forceToday: true });
   const updated = await findVehicleById(id);
   return { vehicle: await toResponse(updated), gps: { estado: gps.estado, pendientes: gps.pendientes, kmGps: gps.kmGps } };
