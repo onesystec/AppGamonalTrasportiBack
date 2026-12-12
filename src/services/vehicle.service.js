@@ -148,7 +148,7 @@ const toResponse = async (vehicle) => ({
 });
 
 export const createVehicleRecordForActor = async (data, files) => {
-  if (flotaEnGmnl()) throw new AppError(`${EN_GMNL}: crealo alli y aparecera aqui solo.`, 409);
+  // Se puede crear aqui aunque la flota venga de GMNL: queda sin enlazar y se enlaza sola si alli aparece la misma matricula.
   const id = randomUUID();
 
   const [imagenKey, libretoKey, assicurazioneKey] = await Promise.all(

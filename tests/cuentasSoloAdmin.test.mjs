@@ -1,4 +1,4 @@
-// Las cuentas las crea y las claves de otros las cambia SOLO el Admin (OWNER); Responsables y Recursos Humanos no.
+// Las cuentas las crea el Admin (OWNER), y el Responsable solo las de chofer; las claves de otros las cambia SOLO el Admin.
 // Pruebas con base LOCAL (GAMONAL_TEST_DATABASE_URL a localhost): la API de verdad, con el token de cada rol.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -20,7 +20,7 @@ Object.assign(process.env, {
   GOOGLE_MAPS_API_KEY: "x",
 });
 
-describe("Cuentas y claves solo las gestiona el Admin (base local)", { skip: !dbOk && "falta GAMONAL_TEST_DATABASE_URL (localhost)" }, () => {
+describe("Quien crea cuentas y cambia claves (base local)", { skip: !dbOk && "falta GAMONAL_TEST_DATABASE_URL (localhost)" }, () => {
   let server, base, prisma, signToken;
   const tokens = {};
   const ids = {};
@@ -54,8 +54,21 @@ describe("Cuentas y claves solo las gestiona el Admin (base local)", { skip: !db
     await prisma?.$disconnect();
   });
 
-  test("Responsable, Recursos Humanos y chofer no pueden crear cuentas", async () => {
-    for (const quien of ["admin", "rrhh", "chofer"]) {
+  test("el Responsable crea la cuenta de un chofer", async () => {
+    const r = await api("POST", "/users", { token: tokens.admin, body: nuevoChofer("responsable-crea@t.it") });
+    assert.equal(r.status, 201, r.text);
+  });
+
+  test("el Responsable no puede crear cuentas que no sean de chofer", async () => {
+    for (const cargo of ["OWNER", "ADMIN", "RRHH", "CLIENTE"]) {
+      const body = { ...nuevoChofer(`${cargo.toLowerCase()}-nuevo@t.it`), cargo, clienteId: "11111111-1111-4111-8111-111111111111", responsableTipo: "MILANO_SUD" };
+      const r = await api("POST", "/users", { token: tokens.admin, body });
+      assert.equal(r.status, 403, `${cargo} -> ${r.status} ${r.text}`);
+    }
+  });
+
+  test("Recursos Humanos y chofer no pueden crear cuentas", async () => {
+    for (const quien of ["rrhh", "chofer"]) {
       const r = await api("POST", "/users", { token: tokens[quien], body: nuevoChofer(`${quien}-crea@t.it`) });
       assert.equal(r.status, 403, `${quien} -> ${r.status} ${r.text}`);
     }

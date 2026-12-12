@@ -175,13 +175,10 @@ const normalizeRrhhFlag = (actor, rawData, target) => {
 };
 
 export const createUser = async (actor, data) => {
-  // Las cuentas las crea solo el Admin (OWNER); la ruta ya lo filtra, esto lo repite por si se llama desde otro lado.
-  if (actor.cargo !== "OWNER") {
-    throw new AppError("Solo un Admin puede crear cuentas", 403);
-  }
-  // Con GMNL mandando, el personal interno (choferes y oficina) se crea en GMNL Logistic; aqui solo los usuarios Cliente.
-  if ((data.cargo ?? "CHOFER") !== "CLIENTE" && (await personalDesdeGmnl())) {
-    throw new AppError("El personal se crea en GMNL Logistic (Trabajadores > Nuevo trabajador > Dar acceso a Express). Aqui solo se crean usuarios Cliente.", 409);
+  // El Admin (OWNER) crea cualquier cuenta; el Responsable (ADMIN) solo choferes. La ruta ya lo filtra, esto lo repite por si se llama desde otro lado.
+  // Aunque GMNL mande en el personal, se puede crear aqui: la cuenta queda sin enlazar y se enlaza sola si alli aparece el mismo correo.
+  if (actor.cargo !== "OWNER" && !(actor.cargo === "ADMIN" && data.cargo === "CHOFER")) {
+    throw new AppError("Solo un Admin puede crear cuentas; un Responsable solo puede crear choferes", 403);
   }
   assertCanAssignCargo(actor, data.cargo);
   const normalized = await normalizeClienteFields(normalizeResponsableFields(actor, normalizeRrhhFlag(actor, data, null), null), null);

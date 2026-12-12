@@ -110,7 +110,7 @@ router.get(
 );
 
 // Crear cuentas: solo el Admin (OWNER). Responsables y Recursos Humanos ya no dan de alta usuarios.
-router.post("/", authorize("OWNER"), validate(createUserSchema), create);
+router.post("/", authorize("OWNER", "ADMIN"), validate(createUserSchema), create);
 
 router.patch(
   "/:id",

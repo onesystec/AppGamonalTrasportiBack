@@ -87,4 +87,12 @@ describe("Vehiculo enlazado con GMNL (base local)", { skip: !dbOk && "falta GAMO
     const v = await prisma.vehiculo.findUnique({ where: { id: ids.enlazado } });
     assert.equal(v.kmActual, 1000);
   });
+
+  test("con la flota en GMNL tambien se puede crear un vehiculo aqui: queda sin enlazar y sus km se cargan aqui", async () => {
+    const r = await api("POST", "/vehiculos", { targa: "GM444DD", modelo: "Furgon nuevo", area: "DHL", combustible: "DIESEL" });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const v = await prisma.vehiculo.findUnique({ where: { targa: "GM444DD" } });
+    assert.equal(v.hubId, null);
+    assert.equal(r.body.data.vehicle.gestionadoEnGmnl, false);
+  });
 });
