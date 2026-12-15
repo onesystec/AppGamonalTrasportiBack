@@ -190,6 +190,8 @@ export const getMyDrivingDetail = async (actor, { month } = {}) => {
       speedLimitKmh: i.speedLimitKmh ?? null,
       fromSpeedKmh: i.fromSpeedKmh ?? null,
       turnAngleDeg: i.turnAngleDeg ?? null,
+      lat: i.lat ?? null,
+      lng: i.lng ?? null,
     }));
 
   return {
@@ -207,6 +209,8 @@ export const getMyDrivingDetail = async (actor, { month } = {}) => {
       limitKmh: f.limitKmh,
       speedKmh: f.speedKmh,
       overByKmh: f.overByKmh,
+      lat: f.lat ?? null,
+      lng: f.lng ?? null,
     })),
     pasosDentroTolerancia: fines.length - sobre.length,
   };
