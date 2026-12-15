@@ -1,6 +1,8 @@
+import { findEventsForDriverInRange } from "../models/speedingEvent.model.js";
+import { env } from "../config/env.js";
 import { findDriverServicesForEstilo } from "../models/meta.model.js";
 import { findRecordById, updateRecordById } from "../models/record.model.js";
-import { aggregateEstilo, estiloWindow } from "../utils/drivingStyle.js";
+import { CATEGORIAS_ESTILO, aggregateEstilo, estiloWindow } from "../utils/drivingStyle.js";
 import { AppError } from "../utils/AppError.js";
 import { romeDay } from "../utils/romeTime.js";
 import { findOnesystecVehicleIdByPlate, getVehicleDrivingStyle, isOnesystecConfigured } from "./onesystec.service.js";
@@ -124,4 +126,39 @@ export const getMyDrivingStyle = async (actor, { month } = {}) => {
   const result = aggregateEstilo(ready);
   if (!result) return pendientes > 0 ? { puntaje: null, calculando: true, dias, servicios: 0, pendientes } : null;
   return { puntaje: result.puntaje, categorias: result.categorias, dias, servicios: ready.length, pendientes };
+};
+
+// Detalle de "Estilo de manejo" para el chofer: los eventos del mes. Incidentes por categoria (frenadas, aceleraciones y giros
+// bruscos, exceso de velocidad) sumados de sus servicios, y los excesos de velocidad uno por uno (el sistema guarda solo los
+// ultimos SPEEDING_EVENT_RETENTION_DAYS dias). Cada categoria es null si el dispositivo no la pudo medir.
+export const getMyDrivingDetail = async (actor, { month } = {}) => {
+  const key = month ?? romeDay().slice(0, 7);
+  const [y, m] = key.split("-").map(Number);
+  const from = new Date(Date.UTC(y, m - 1, 1) - DAY_MS);
+  const to = new Date(Date.UTC(y, m, 1) + DAY_MS);
+  const services = (await findDriverServicesForEstilo({ driverId: actor.id, from, to })).filter(
+    (s) => romeDay(s.fechaServicio).slice(0, 7) === key
+  );
+  const ready = services.filter((s) => s.estiloCalculadoAt && s.estiloManejo && s.estiloManejo.calidad !== "no_data");
+  const incidentes = Object.fromEntries(
+    CATEGORIAS_ESTILO.map((cat) => {
+      const values = ready.map((s) => s.estiloManejo.incidentes?.[cat]).filter((n) => typeof n === "number");
+      return [cat, values.length ? values.reduce((a, b) => a + b, 0) : null];
+    })
+  );
+  const km = Math.round(ready.reduce((a, s) => a + (s.estiloManejo.km > 0 ? s.estiloManejo.km : 0), 0) * 10) / 10;
+  // Excesos en el mes (hora de Roma): margen de un dia y filtro exacto por dia de Roma.
+  const excesos = (await findEventsForDriverInRange(actor.id, from, to))
+    .filter((e) => romeDay(e.occurredAt).slice(0, 7) === key)
+    .map((e) => ({ id: e.id, targa: e.targa, speedKmh: e.speedKmh, occurredAt: e.occurredAt }));
+  return {
+    month: key,
+    km,
+    servicios: ready.length,
+    serviciosSinCalcular: services.length - ready.length,
+    incidentes,
+    excesosVelocidad: excesos,
+    umbralKmh: env.SPEEDING_THRESHOLD_KMH,
+    retencionDias: env.SPEEDING_EVENT_RETENTION_DAYS,
+  };
 };

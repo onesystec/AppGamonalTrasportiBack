@@ -70,3 +70,7 @@ export const findEventsForVehicle = (vehicleId, vehicleIds = null) =>
 // lo viejo, sin excepciones.
 export const deleteSpeedingEventsOlderThan = (cutoffDate) =>
   prisma.speedingEvent.deleteMany({ where: { occurredAt: { lt: cutoffDate } } });
+
+// Excesos del propio chofer en un rango (detalle de "Estilo de manejo").
+export const findEventsForDriverInRange = (driverId, gte, lt) =>
+  prisma.speedingEvent.findMany({ where: { driverId, occurredAt: { gte, lt } }, orderBy: { occurredAt: "desc" }, take: 100 });

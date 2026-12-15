@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { driversProgress, getConfig, myDrivingStyle, myProgress, putConfig } from "../controllers/meta.controller.js";
+import { driversProgress, getConfig, myDrivingDetail, myDrivingStyle, myProgress, putConfig } from "../controllers/meta.controller.js";
 import { authenticate } from "../middlewares/authenticate.js";
 import { authorize } from "../middlewares/authorize.js";
 import { validate } from "../middlewares/validate.js";
@@ -17,6 +17,8 @@ router.put("/config", authorize("OWNER"), validate(metasConfigSchema), putConfig
 router.get("/mi-progreso", validate(progressQuerySchema, "query"), myProgress);
 // Puntaje de estilo de manejo (OneSystec) de quien consulta; va aparte para no demorar la meta si el GPS tarda.
 router.get("/mi-estilo-manejo", validate(progressQuerySchema, "query"), myDrivingStyle);
+// Detalle del estilo de manejo del mes: incidentes por categoria y excesos de velocidad.
+router.get("/mi-estilo-manejo/detalle", validate(progressQuerySchema, "query"), myDrivingDetail);
 router.get("/choferes", authorize("OWNER", "ADMIN"), validate(progressQuerySchema, "query"), driversProgress);
 
 export default router;

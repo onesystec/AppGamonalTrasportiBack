@@ -1025,6 +1025,8 @@ model Multa {
   titular              TitularMulta?
   // Quien de la oficina gestiona la multa (ej. "Yan", "Claudia"); null = sin asignar.
   gestor               String?        @db.VarChar(40)
+  // Cuando la oficina la envio al chofer (con su PDF): desde entonces la ve en su app y se le avisa. null = no enviada (el chofer no la ve).
+  enviadaChoferAt      DateTime?
   pagado               Boolean        @default(false)
   pagadoAt             DateTime?
   // Comunicacion de los datos del conductor (art. 126-bis C.d.S.): si la infraccion quita puntos de

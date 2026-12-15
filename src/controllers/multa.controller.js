@@ -7,6 +7,8 @@ import {
   getMultaStatsForActor,
   getMultaSummaryForActor,
   listMultasForActor,
+  listMyMultasForActor,
+  sendMultaToDriverForActor,
   suggestDriversForActor,
   updateMultaForActor,
   uploadMyComprobanteForActor,
@@ -101,6 +103,16 @@ export const alerts = asyncHandler(async (req, res) => {
 export const suggestDriver = asyncHandler(async (req, res) => {
   const result = await suggestDriversForActor(req.user, req.query);
   res.status(200).json({ success: true, data: { sugerencia: result } });
+});
+
+export const listMine = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: await listMyMultasForActor(req.user) });
+});
+
+// La oficina envia la multa al chofer (o la retira con { enviar: false }).
+export const sendToDriver = asyncHandler(async (req, res) => {
+  const multa = await sendMultaToDriverForActor(req.user, req.params.id, req.body);
+  res.status(200).json({ success: true, data: { multa } });
 });
 
 export const uploadMyComprobante = asyncHandler(async (req, res) => {

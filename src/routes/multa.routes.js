@@ -1,6 +1,6 @@
 import { FINANCE_ROLES } from "../utils/financeAccess.js";
 import { Router } from "express";
-import { alerts, create, exportInforme, getById, list, remove, stats, suggestDriver, suggestForMulta, suggestForMultas, summary, update, uploadMyComprobante } from "../controllers/multa.controller.js";
+import { alerts, create, exportInforme, getById, list, listMine, remove, sendToDriver, stats, suggestDriver, suggestForMulta, suggestForMultas, summary, update, uploadMyComprobante } from "../controllers/multa.controller.js";
 import { authenticate } from "../middlewares/authenticate.js";
 import { authorize } from "../middlewares/authorize.js";
 import { upload } from "../middlewares/upload.js";
@@ -10,6 +10,7 @@ import {
   exportMultasQuerySchema,
   idParamSchema,
   listMultasQuerySchema,
+  sendMultaSchema,
   statsMultasQuerySchema,
   suggestDriverQuerySchema,
   suggestManyQuerySchema,
@@ -19,8 +20,15 @@ import {
 
 const router = Router();
 
-// Las multas son de la oficina: el chofer no las ve (en su app solo tiene Combustible y Mancato Pagamento).
-router.use(authenticate, authorize(...FINANCE_ROLES));
+router.use(authenticate);
+
+// El chofer solo ve las multas que la oficina le envio ("Enviar al chofer") y puede subir el comprobante de las que paga el.
+router.get("/mias", listMine);
+// El chofer sube el comprobante de una multa que paga el mismo; la oficina lo confirma.
+router.post("/:id/comprobante-chofer", validate(idParamSchema, "params"), upload.single("comprobante"), uploadMyComprobante);
+
+// Todo lo demas es de la oficina.
+router.use(authorize(...FINANCE_ROLES));
 
 // Foto o PDF de la multa y comprobante de pago: un archivo cada uno (imagen o PDF).
 const uploadFiles = upload.fields([
@@ -50,8 +58,8 @@ router.get("/:id/sugerencia", validate(idParamSchema, "params"), suggestForMulta
 
 router.patch("/:id", validate(idParamSchema, "params"), uploadFiles, validate(updateMultaSchema), update);
 
-// El chofer sube el comprobante de una multa que paga el mismo; la oficina lo confirma.
-router.post("/:id/comprobante-chofer", validate(idParamSchema, "params"), upload.single("comprobante"), uploadMyComprobante);
+// Enviar la multa (con su PDF) al chofer, o retirarla con { enviar: false }.
+router.post("/:id/enviar-chofer", validate(idParamSchema, "params"), validate(sendMultaSchema), sendToDriver);
 
 router.delete("/:id", validate(idParamSchema, "params"), remove);
 

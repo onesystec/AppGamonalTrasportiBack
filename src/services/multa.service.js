@@ -98,7 +98,8 @@ const buildWhere = (actor, filters, today) => {
 };
 
 const assertAccess = (actor, multa) => {
-  if (multa.driverId === actor.id) return;
+  // El chofer solo ve las suyas que la oficina le envio.
+  if (multa.driverId === actor.id && (canManageFinance(actor) || multa.enviadaChoferAt)) return;
   if (canManageFinance(actor) && canAccessAreaKey(actor, multa.area)) return;
   throw new AppError("No tienes permisos para realizar esta accion", 403);
 };
@@ -166,6 +167,7 @@ const toResponse = async (m, today) => {
     area: m.area,
     titular: m.titular ?? null,
     gestor: m.gestor ?? null,
+    enviadaChoferAt: m.enviadaChoferAt ?? null,
     descontado: m.descontado,
     descontadoAt: m.descontadoAt,
     comentarios: m.comentarios,
@@ -347,6 +349,7 @@ const toChoferResponse = async (m, today) => {
     fechaRecepcion: m.fechaRecepcion,
     costo: Number(m.costo),
     quienPaga: m.quienPaga,
+    enviadaAt: m.enviadaChoferAt ?? null,
     multa,
   };
   if (m.quienPaga === "A_DESCONTAR") {
@@ -452,7 +455,11 @@ export const updateMultaForActor = async (actor, id, data, files) => {
     if (data[key] !== undefined) payload[key] = data[key];
   }
   if (data.targa) payload.vehicleId = (await findVehicleByTarga(data.targa))?.id ?? null;
-  if (data.driverId !== undefined) payload.driverId = data.driverId;
+  if (data.driverId !== undefined) {
+    payload.driverId = data.driverId;
+    // Si cambia el chofer, la multa deja de estar enviada: la oficina la vuelve a enviar al nuevo.
+    if (data.driverId !== current.driverId) payload.enviadaChoferAt = null;
+  }
   if (data.area !== undefined) payload.area = resolveMultaArea(actor, data.area);
 
   // Fechas: validar infraccion <= recepcion <= vencimiento con los valores finales.
@@ -767,12 +774,45 @@ export const getMultaAlertsForActor = async (actor) => {
   };
 };
 
+// La oficina envia la multa (con su PDF) al chofer: desde entonces la ve en su app y se le avisa. `enviar: false` la retira.
+export const sendMultaToDriverForActor = async (actor, id, { enviar = true } = {}) => {
+  assertPrivileged(actor);
+  const multa = await findMultaById(id);
+  if (!multa) throw new AppError("Multa no encontrada", 404);
+  assertAccess(actor, multa);
+  if (enviar) {
+    if (!multa.driverId) throw new AppError("Asigna un chofer a la multa antes de enviarla", 400);
+    if (!multa.multaKey) throw new AppError("Sube el PDF o la foto de la multa antes de enviarla", 400);
+  }
+  const updated = await updateMultaById(id, { enviadaChoferAt: enviar ? new Date() : null });
+  if (enviar) {
+    sendPushToUserIds([multa.driverId], {
+      title: "Tienes una multa por revisar",
+      body: `Verbale ${multa.numeroVerbale} (${multa.targa}). Ábrela en "Estilo de manejo" para verla.`,
+      data: { type: "multa", multaId: id },
+    }).catch((err) => console.error("No se pudo avisar de la multa al chofer:", err.message));
+  }
+  return toResponse(updated, romeDay());
+};
+
+// Las multas que la oficina le envio al propio chofer (lo unico que ve de sus multas), las mas nuevas primero.
+export const listMyMultasForActor = async (actor) => {
+  const today = romeDay();
+  const rows = await findMultas({
+    where: { driverId: actor.id, enviadaChoferAt: { not: null } },
+    orderBy: [{ enviadaChoferAt: "desc" }, { id: "asc" }],
+    skip: 0,
+    take: 100,
+  });
+  return { items: await Promise.all(rows.map((m) => toChoferResponse(m, today))) };
+};
+
 // El chofer sube el comprobante de una multa que paga el mismo. No la deja pagada: queda "por
 // confirmar" y se avisa a la oficina, que es quien la marca como pagada.
 export const uploadMyComprobanteForActor = async (actor, id, file) => {
   const multa = await findMultaById(id);
   if (!multa) throw new AppError("Multa no encontrada", 404);
-  if (canManageFinance(actor) || multa.driverId !== actor.id) {
+  if (canManageFinance(actor) || multa.driverId !== actor.id || !multa.enviadaChoferAt) {
     throw new AppError("No tienes permisos para realizar esta accion", 403);
   }
   if (multa.quienPaga !== "CHOFER_PAGO") {

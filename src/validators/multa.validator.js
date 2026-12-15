@@ -129,6 +129,8 @@ export const updateMultaSchema = z.object({
   multaOrigenId: z.preprocess(emptyToNull, z.string().uuid("Multa original invalida").nullable().optional()),
 });
 
+export const sendMultaSchema = z.object({ enviar: z.boolean().optional() });
+
 export const idParamSchema = z.object({
   id: z.string().uuid("Id invalido"),
 });
