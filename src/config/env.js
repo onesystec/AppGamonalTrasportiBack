@@ -122,6 +122,11 @@ const envSchema = z.object({
   // la funcion queda apagada (el resto de la app anda igual). La clave va SOLO aca, nunca en el codigo.
   ONESYSTEC_BASE_URL: z.string().url().optional(),
   ONESYSTEC_API_KEY: z.string().min(10).optional(),
+  // Segunda clave de OneTrack (la misma plataforma), solo para los EVENTOS de conduccion de cada chofer y las telecamaras rojas
+  // ("posibles multas"): /v1/incidents y /v1/speed-camera-fines (ver onetrackEventos.service.js). Es aparte de la de arriba y sus datos
+  // no se mezclan con los de esa. Sin la clave, esas dos secciones quedan apagadas. La clave va SOLO aca, nunca en el codigo.
+  ONETRACK_EVENTS_BASE_URL: z.string().url().default("https://onesystemback-production.up.railway.app"),
+  ONETRACK_EVENTS_API_KEY: z.string().min(10).optional(),
   // Clave con la que OneSystec LEE de aqui quien uso cada vehiculo (ver routes/integracionOnesystec.routes.js). Es la ruta
   // inversa de la de arriba. Solo lectura, y sin esta variable la ruta responde 503. Minimo 32 caracteres aleatorios.
   ONESYSTEC_INTEGRATION_KEY: z.string().min(32).optional(),

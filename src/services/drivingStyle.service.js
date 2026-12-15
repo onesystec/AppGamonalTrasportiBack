@@ -1,10 +1,9 @@
-import { findEventsForDriverInRange } from "../models/speedingEvent.model.js";
-import { env } from "../config/env.js";
 import { findDriverServicesForEstilo } from "../models/meta.model.js";
 import { findRecordById, updateRecordById } from "../models/record.model.js";
-import { CATEGORIAS_ESTILO, aggregateEstilo, estiloWindow } from "../utils/drivingStyle.js";
+import { aggregateEstilo, estiloWindow } from "../utils/drivingStyle.js";
 import { AppError } from "../utils/AppError.js";
 import { romeDay } from "../utils/romeTime.js";
+import { getVehicleEvents, isOnetrackEventsConfigured, superaTolerancia } from "./onetrackEventos.service.js";
 import { findOnesystecVehicleIdByPlate, getVehicleDrivingStyle, isOnesystecConfigured } from "./onesystec.service.js";
 
 const MIN_MS = 60000;
@@ -128,37 +127,87 @@ export const getMyDrivingStyle = async (actor, { month } = {}) => {
   return { puntaje: result.puntaje, categorias: result.categorias, dias, servicios: ready.length, pendientes };
 };
 
-// Detalle de "Estilo de manejo" para el chofer: los eventos del mes. Incidentes por categoria (frenadas, aceleraciones y giros
-// bruscos, exceso de velocidad) sumados de sus servicios, y los excesos de velocidad uno por uno (el sistema guarda solo los
-// ultimos SPEEDING_EVENT_RETENTION_DAYS dias). Cada categoria es null si el dispositivo no la pudo medir.
+// Detalle de "Estilo de manejo" para el chofer: sus eventos de conduccion y sus pasos por telecamaras rojas ("posibles multas") del mes,
+// de la segunda API de OneTrack (onetrackEventos.service.js; sus datos no se mezclan con los del puntaje). OneTrack da los eventos por
+// vehiculo: se quedan solo los ocurridos mientras ESE chofer tenia el vehiculo (el tramo de cada uno de sus servicios, con un margen).
+const WINDOW_MARGIN_MS = 5 * MIN_MS;
+const MAX_LIST_SPEEDING = 30;
+const TIPOS = ["speeding", "harshBraking", "harshAcceleration", "harshCornering"];
+
 export const getMyDrivingDetail = async (actor, { month } = {}) => {
   const key = month ?? romeDay().slice(0, 7);
+  const base = { month: key, disponible: false, servicios: 0 };
+  if (!isOnetrackEventsConfigured()) return base;
+
   const [y, m] = key.split("-").map(Number);
   const from = new Date(Date.UTC(y, m - 1, 1) - DAY_MS);
   const to = new Date(Date.UTC(y, m, 1) + DAY_MS);
   const services = (await findDriverServicesForEstilo({ driverId: actor.id, from, to })).filter(
     (s) => romeDay(s.fechaServicio).slice(0, 7) === key
   );
-  const ready = services.filter((s) => s.estiloCalculadoAt && s.estiloManejo && s.estiloManejo.calidad !== "no_data");
-  const incidentes = Object.fromEntries(
-    CATEGORIAS_ESTILO.map((cat) => {
-      const values = ready.map((s) => s.estiloManejo.incidentes?.[cat]).filter((n) => typeof n === "number");
-      return [cat, values.length ? values.reduce((a, b) => a + b, 0) : null];
-    })
-  );
-  const km = Math.round(ready.reduce((a, s) => a + (s.estiloManejo.km > 0 ? s.estiloManejo.km : 0), 0) * 10) / 10;
-  // Excesos en el mes (hora de Roma): margen de un dia y filtro exacto por dia de Roma.
-  const excesos = (await findEventsForDriverInRange(actor.id, from, to))
-    .filter((e) => romeDay(e.occurredAt).slice(0, 7) === key)
-    .map((e) => ({ id: e.id, targa: e.targa, speedKmh: e.speedKmh, occurredAt: e.occurredAt }));
+
+  // Tramos en los que manejo cada vehiculo, por patente.
+  const byPlate = new Map();
+  for (const s of services) {
+    const plate = s.vehicle?.targa?.replace(/\s+/g, "").toUpperCase();
+    const window = estiloWindow(s);
+    if (!plate || !window) continue;
+    const list = byPlate.get(plate) ?? [];
+    list.push({ from: window.from - WINDOW_MARGIN_MS, to: window.to + WINDOW_MARGIN_MS });
+    byPlate.set(plate, list);
+  }
+
+  const incidents = [];
+  const fines = [];
+  let truncated = false;
+  for (const [plate, windows] of byPlate) {
+    const events = await getVehicleEvents(plate, Math.min(...windows.map((w) => w.from)), Math.max(...windows.map((w) => w.to)));
+    if (!events) continue;
+    const inWindow = (ts) => {
+      const t = new Date(ts).getTime();
+      return windows.some((w) => t >= w.from && t <= w.to);
+    };
+    truncated ||= events.truncated;
+    incidents.push(...events.incidents.filter((i) => inWindow(i.ts)).map((i) => ({ ...i, targa: plate })));
+    fines.push(...events.fines.filter((f) => inWindow(f.ts)).map((f) => ({ ...f, targa: plate })));
+  }
+
+  const counts = Object.fromEntries(TIPOS.map((t) => [t, incidents.filter((i) => i.type === t).length]));
+  const sobre = fines.filter(superaTolerancia).sort((a, b) => new Date(b.ts) - new Date(a.ts));
+  // Los excesos de velocidad pueden ser cientos: se listan los mas graves; los otros eventos son pocos y van todos.
+  const speeding = incidents
+    .filter((i) => i.type === "speeding")
+    .sort((a, b) => b.speedKmh - (b.speedLimitKmh ?? 0) - (a.speedKmh - (a.speedLimitKmh ?? 0)))
+    .slice(0, MAX_LIST_SPEEDING);
+  const others = incidents.filter((i) => i.type !== "speeding");
+  const eventos = [...others, ...speeding]
+    .sort((a, b) => new Date(b.ts) - new Date(a.ts))
+    .map((i) => ({
+      type: i.type,
+      ts: i.ts,
+      targa: i.targa,
+      speedKmh: i.speedKmh ?? null,
+      speedLimitKmh: i.speedLimitKmh ?? null,
+      fromSpeedKmh: i.fromSpeedKmh ?? null,
+      turnAngleDeg: i.turnAngleDeg ?? null,
+    }));
+
   return {
     month: key,
-    km,
-    servicios: ready.length,
-    serviciosSinCalcular: services.length - ready.length,
-    incidentes,
-    excesosVelocidad: excesos,
-    umbralKmh: env.SPEEDING_THRESHOLD_KMH,
-    retencionDias: env.SPEEDING_EVENT_RETENTION_DAYS,
+    disponible: true,
+    servicios: byPlate.size === 0 ? 0 : services.length,
+    truncated,
+    incidentes: counts,
+    eventos,
+    speedingListados: speeding.length,
+    posiblesMultas: sobre.map((f) => ({
+      ts: f.ts,
+      targa: f.targa,
+      camara: f.name ?? null,
+      limitKmh: f.limitKmh,
+      speedKmh: f.speedKmh,
+      overByKmh: f.overByKmh,
+    })),
+    pasosDentroTolerancia: fines.length - sobre.length,
   };
 };

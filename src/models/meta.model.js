@@ -13,6 +13,7 @@ export const findDriverServicesForEstilo = ({ driverId, from, to }) =>
     select: {
       id: true,
       fechaServicio: true,
+      vehicle: { select: { targa: true } },
       horaInicioReal: true,
       horaFinReal: true,
       fechaRetiro: true,
