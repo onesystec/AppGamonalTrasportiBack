@@ -20,7 +20,7 @@ export const myProgress = asyncHandler(async (req, res) => {
 });
 
 export const myDrivingStyle = asyncHandler(async (req, res) => {
-  res.status(200).json({ success: true, data: { estilo: await getMyDrivingStyle(req.user) } });
+  res.status(200).json({ success: true, data: { estilo: await getMyDrivingStyle(req.user, { month: req.query.month }) } });
 });
 
 export const driversProgress = asyncHandler(async (req, res) => {

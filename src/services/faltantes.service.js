@@ -87,7 +87,7 @@ export const attachFaltantes = async (records) => {
 // hechos que nadie subio ni declaro ("no tuve mancato", "no fue necesario"). Cuenta cada uno de esos faltantes; en un
 // viaje compacto los lleva el servicio principal. `olderThanMs` deja afuera lo muy reciente (para el aviso push).
 // Devuelve Map(driverId -> { registros, servicios }).
-export const countUnsupported = async ({ driverId, olderThanMs = 0 } = {}) => {
+export const countUnsupported = async ({ driverId, olderThanMs = 0, byMonth = false } = {}) => {
   const since = new Date(`${FALTANTES_DESDE}T00:00:00Z`);
   const records = await findRecordsForUnsupported({
     gte: new Date(since.getTime() - DAY_MS),
@@ -105,13 +105,30 @@ export const countUnsupported = async ({ driverId, olderThanMs = 0 } = {}) => {
     const entry = byDriver.get(record.driverId) ?? { registros: 0, servicios: 0 };
     entry.registros += pendientes;
     entry.servicios += 1;
+    if (byMonth) {
+      entry.meses ??= {};
+      const key = romeDay(record.fechaServicio).slice(0, 7);
+      const m = (entry.meses[key] ??= { registros: 0, servicios: 0 });
+      m.registros += pendientes;
+      m.servicios += 1;
+    }
     byDriver.set(record.driverId, entry);
   }
   return byDriver;
 };
 
-export const countUnsupportedForDriver = async (driverId) =>
-  (await countUnsupported({ driverId })).get(driverId) ?? { registros: 0, servicios: 0 };
+// Del propio chofer. Con `month` (AAAA-MM) cuenta solo los servicios de ese mes y aparte, en `otrosMeses`, los de los demas
+// (para avisar que hay mas sin sustentar en otro mes); sin `month`, todos.
+export const countUnsupportedForDriver = async (driverId, { month } = {}) => {
+  const total = (await countUnsupported({ driverId, byMonth: Boolean(month) })).get(driverId);
+  if (!month) return total ? { registros: total.registros, servicios: total.servicios } : { registros: 0, servicios: 0 };
+  const empty = { registros: 0, servicios: 0 };
+  const mine = total?.meses?.[month] ?? empty;
+  const otrosMeses = Object.entries(total?.meses ?? {})
+    .filter(([key]) => key !== month)
+    .reduce((acc, [, e]) => ({ registros: acc.registros + e.registros, servicios: acc.servicios + e.servicios }), { ...empty });
+  return { ...mine, otrosMeses };
+};
 
 // ---------------------------------------------------------------- aviso al chofer
 

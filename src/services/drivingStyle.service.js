@@ -2,6 +2,7 @@ import { findDriverServicesForEstilo } from "../models/meta.model.js";
 import { findRecordById, updateRecordById } from "../models/record.model.js";
 import { aggregateEstilo, estiloWindow } from "../utils/drivingStyle.js";
 import { AppError } from "../utils/AppError.js";
+import { romeDay } from "../utils/romeTime.js";
 import { findOnesystecVehicleIdByPlate, getVehicleDrivingStyle, isOnesystecConfigured } from "./onesystec.service.js";
 
 const MIN_MS = 60000;
@@ -90,9 +91,24 @@ export const refreshEstiloInBackground = (recordId, { force = false } = {}) => {
 // tramo que manejo, aunque el vehiculo lo usen otros choferes) y aplica la formula de OneSystec. Los servicios
 // que aun no tienen su dato se calculan en segundo plano; mientras tanto se usa lo que ya hay.
 // Devuelve null si no hay GPS configurado ni servicios con jornada; es solo informativo.
-export const getMyDrivingStyle = async (actor) => {
+// Con `month` (AAAA-MM) cuenta solo los servicios de ese mes (el actual, hasta hoy); sin el, los ultimos 30 dias.
+export const getMyDrivingStyle = async (actor, { month } = {}) => {
   if (!isOnesystecConfigured()) return null;
-  const services = await findDriverServicesForEstilo({ driverId: actor.id, from: new Date(Date.now() - DAYS * DAY_MS) });
+  let services;
+  let dias = DAYS;
+  if (month) {
+    const [y, m] = month.split("-").map(Number);
+    // Margen de un dia a cada lado por la zona horaria; el filtro exacto es por dia de Roma.
+    const from = new Date(Date.UTC(y, m - 1, 1) - DAY_MS);
+    const to = new Date(Date.UTC(y, m, 1) + DAY_MS);
+    services = (await findDriverServicesForEstilo({ driverId: actor.id, from, to })).filter(
+      (s) => romeDay(s.fechaServicio).slice(0, 7) === month
+    );
+    const today = romeDay();
+    dias = today.slice(0, 7) === month ? Number(today.slice(8, 10)) : new Date(Date.UTC(y, m, 0)).getUTCDate();
+  } else {
+    services = await findDriverServicesForEstilo({ driverId: actor.id, from: new Date(Date.now() - DAYS * DAY_MS) });
+  }
 
   const ready = [];
   let pendientes = 0;
@@ -106,6 +122,6 @@ export const getMyDrivingStyle = async (actor) => {
   }
 
   const result = aggregateEstilo(ready);
-  if (!result) return pendientes > 0 ? { puntaje: null, calculando: true, dias: DAYS, servicios: 0, pendientes } : null;
-  return { puntaje: result.puntaje, categorias: result.categorias, dias: DAYS, servicios: ready.length, pendientes };
+  if (!result) return pendientes > 0 ? { puntaje: null, calculando: true, dias, servicios: 0, pendientes } : null;
+  return { puntaje: result.puntaje, categorias: result.categorias, dias, servicios: ready.length, pendientes };
 };

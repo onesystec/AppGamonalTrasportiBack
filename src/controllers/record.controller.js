@@ -217,8 +217,8 @@ export const reordenarCompactado = asyncHandler(async (req, res) => {
 
 // Registros sin sustentar del propio chofer (peajes y carburante de sus servicios hechos): para el dashboard.
 export const sinSustentar = asyncHandler(async (req, res) => {
-  const { registros, servicios } = await countUnsupportedForDriver(req.user.id);
-  res.status(200).json({ success: true, data: { registros, servicios } });
+  const data = await countUnsupportedForDriver(req.user.id, { month: req.query.month });
+  res.status(200).json({ success: true, data });
 });
 
 // Circuito del servicio (o del viaje) para dibujarlo en un mapa y verificarlo.

@@ -41,6 +41,7 @@ import { authenticate } from "../middlewares/authenticate.js";
 import { authorize } from "../middlewares/authorize.js";
 import { upload } from "../middlewares/upload.js";
 import { validate } from "../middlewares/validate.js";
+import { progressQuerySchema } from "../validators/meta.validator.js";
 import {
   confirmarVehiculoAsignacionSchema,
   compactadoIdParamSchema,
@@ -74,7 +75,7 @@ router.get("/pending", listPending);
 // Servicios sin chofer o sin vehiculo, de cualquier fecha (panel "Por asignar" del Registro de la oficina).
 router.get("/sin-asignar", authorize("OWNER", "ADMIN"), listSinAsignar);
 router.get("/search", search);
-router.get("/sin-sustentar", sinSustentar);
+router.get("/sin-sustentar", validate(progressQuerySchema, "query"), sinSustentar);
 // Servicios compactados (varios servicios de un chofer en un solo viaje): solo Admin/Responsable.
 router.get("/sync-fallidos", authorize("OWNER", "ADMIN"), listSyncFailures);
 router.get("/compactar/sugerencias", authorize("OWNER", "ADMIN"), listCompactables);
