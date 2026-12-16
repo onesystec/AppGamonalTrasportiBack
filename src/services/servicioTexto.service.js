@@ -115,6 +115,15 @@ const findEta = (flat, now, avisos) => {
   m = /\bETA\s*[:=]?\s*(\d{1,2})[/.](\d{1,2})[/.](\d{4})\s+(\d{1,2}):(\d{2})/i.exec(flat);
   if (m) return toInstant({ year: +m[3], month: +m[2], day: +m[1], hour: +m[4], minute: +m[5] }, now);
 
+  // "ETA 18/12 ORE 01.04" (la fecha antes de la hora): sin esto el "18" del dia se leia como la hora.
+  m = /\bETA\s*[:=]?\s*(?:IL\s+)?(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\s*(?:-|,)?\s*(?:(?:ALLE\s+)?ORE|H\.?|ALLE)\s*(\d{1,2})(?!\d)(?:\s*[.:h]\s*(\d{2}))?/i.exec(flat);
+  if (m && +m[4] <= 23 && +m[2] >= 1 && +m[2] <= 12) {
+    const [ty, tm] = romeDay(now).split("-").map(Number);
+    // Sin año: el actual; un enero escrito en diciembre es del año que viene.
+    const year = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : +m[2] < tm - 6 ? ty + 1 : ty;
+    return romeLocalToDate(`${year}-${pad(+m[2])}-${pad(+m[1])}`, `${pad(+m[4])}:${m[5] ?? "00"}`);
+  }
+
   // Mensaje interno: "ETA ORE 13.40", "ETA ORE 11", "ETA H.8", "ETA 19.45", "ETA 08:00" (solo la hora; opcional "DEL 31/10").
   m = /\bETA\s*[:=]?\s*(?:ORE|H\.?)?\s*(\d{1,2})(?!\d)(?:\s*[.:h]\s*(\d{2}))?(?:\s+DEL\s+(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?)?/i.exec(flat);
   if (m && +m[1] <= 23) {
@@ -467,6 +476,18 @@ const parseExtraPiazza = (lines, now) => {
     aplicativo: null,
     lugares,
     avisos,
+  };
+};
+
+// Mercancia: "1 PARTE" / "3 COLLI" / "2 PALLET" -> bultos; "Weight 12.5" / "120 KG" -> peso; "120x80x100" -> dimensiones.
+export const parseMercancia = (lines) => {
+  const bultos = /(?:^|\n)\s*(\d{1,4})\s*(?:x\s*)?(?:part[ei]|coll[oi]|pallets?|bancal[ei]|scatol[ae]|box(?:es)?|cass[ae])\b/i.exec(lines);
+  const peso = /\bWeight\s*[:=]?\s*(\d+(?:[.,]\d+)?)/i.exec(lines) ?? /(?:^|[\s:])(\d+(?:[.,]\d+)?)\s*(?:kg|kgs)\b/i.exec(lines);
+  const dimensiones = /(\d{1,4}\s*[x×]\s*\d{1,4}(?:\s*[x×]\s*\d{1,4})+(?:\s*cm)?)/i.exec(lines);
+  return {
+    bultos: bultos ? Number(bultos[1]) : null,
+    pesoKg: peso ? Number(peso[1].replace(",", ".")) : null,
+    dimensiones: dimensiones ? dimensiones[1].replace(/\s+/g, "") : null,
   };
 };
 

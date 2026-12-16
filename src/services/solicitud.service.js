@@ -8,7 +8,7 @@ import { getSignedUrlForKey } from "./storage.service.js";
 import { geocodeAddress, geocodePreview } from "./geocoding.service.js";
 import { calculateRoute } from "./routing.service.js";
 import { verificarDestino } from "./destinoVerificacion.service.js";
-import { parseServicioTexto } from "./servicioTexto.service.js";
+import { parseMercancia, parseServicioTexto } from "./servicioTexto.service.js";
 import { avisarServicioDirecto, intentarServicioDirecto } from "./servicioDirecto.service.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { ETIQUETAS_APP } from "../constants/etiquetasApp.js";
@@ -379,6 +379,7 @@ export const leerTextoForActor = async (actor, { servicio, zona, texto }) => {
   return {
     ...parsed,
     verificacion: destino.verificacion,
+    mercancia: parseMercancia(parsed.descripcion),
     lugares: await localizarLugares(parsed.lugares),
     eta: eta?.toISOString() ?? null,
     duplicados: await findDuplicados(parsed),

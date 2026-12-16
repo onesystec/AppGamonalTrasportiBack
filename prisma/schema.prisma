@@ -611,6 +611,11 @@ model Record {
   orderNumero      String?
   tipoPedido       String?
 
+  // Mercancia que se transporta (todo opcional).
+  mercePesoKg      Float?
+  merceDimensiones String?
+  merceBultos      Int?
+
   // Clave del sistema origen (ej. fila de una hoja de calculo sincronizada), para
   // poder re-sincronizar sin crear duplicados. Null en servicios cargados a mano.
   origenExternoId     String? @unique

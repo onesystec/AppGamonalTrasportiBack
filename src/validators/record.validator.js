@@ -93,7 +93,12 @@ const fechaRetiro = z.preprocess(
 
 // DHL: Shipment / Order / tipo del pedido. Una cadena vacia del formulario es "sin dato" (null: en una edicion borra lo que habia).
 const emptyToNullValue = (v) => (typeof v === "string" && v.trim() === "" ? null : v);
+const numeroOpcional = (schema) =>
+  z.preprocess((v) => (typeof v === "string" ? (v.trim() === "" ? null : v.trim().replace(",", ".")) : v), schema.nullable().optional());
 const pedidoFields = {
+  mercePesoKg: numeroOpcional(z.coerce.number().min(0, "Peso invalido").max(100000, "Peso invalido")),
+  merceDimensiones: z.preprocess(emptyToNullValue, z.string().trim().max(100).nullable().optional()),
+  merceBultos: numeroOpcional(z.coerce.number().int("Bultos invalidos").min(0, "Bultos invalidos").max(10000, "Bultos invalidos")),
   shipment: z.preprocess(emptyToNullValue, z.string().trim().max(60).nullable().optional()),
   orderNumero: z.preprocess(emptyToNullValue, z.string().trim().max(60).nullable().optional()),
   tipoPedido: z.preprocess(emptyToNullValue, z.enum(["ASAP", "SCHEDULED"], { errorMap: () => ({ message: "Tipo invalido (ASAP o SCHEDULED)" }) }).nullable().optional()),
