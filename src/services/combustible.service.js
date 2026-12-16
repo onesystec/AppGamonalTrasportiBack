@@ -136,6 +136,10 @@ const toResponse = async (r, actor, today) => ({
   monto: Number(r.monto),
   metodo: r.metodo,
   area: r.area,
+  numero: r.numero,
+  litros: r.litros === null || r.litros === undefined ? null : Number(r.litros),
+  precioLitro: r.precioLitro === null || r.precioLitro === undefined ? null : Number(r.precioLitro),
+  direccion: r.direccion,
   // Servicio al que se imputa esta carga (ver combustibleMatching.service.js). EN_ESPERA no
   // vence: se asigna sola cuando aparece un servicio que encaje.
   asignacion: r.asignacion,
@@ -231,6 +235,10 @@ export const createCombustibleForActor = async (actor, data, files) => {
       monto: data.monto,
       metodo: cleanMetodo(data.metodo),
       area: data.area,
+      numero: data.numero ?? null,
+      litros: data.litros ?? null,
+      precioLitro: data.precioLitro ?? null,
+      direccion: data.direccion ?? null,
       comprobanteKey,
     });
     return toResponse(created, actor, romeDay());

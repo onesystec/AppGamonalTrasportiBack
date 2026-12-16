@@ -50,7 +50,18 @@ const ASIGNACION_VALUES = ["AUTO", "SUGERIDO", "CONFIRMADO", "MANUAL", "EN_ESPER
 
 const area = z.enum(AREA_VALUES, { errorMap: () => ({ message: "Elige un area valida" }) });
 
+// Datos opcionales que trae el ticket. "36,10" tambien vale.
+const texto = (max) => z.preprocess(emptyToUndefined, z.string().trim().max(max).optional());
+const decimal = z.preprocess(
+  (v) => (typeof v === "string" ? v.replace(",", ".").trim() || undefined : v),
+  z.coerce.number().positive().max(10000).optional()
+);
+
 export const createCombustibleSchema = z.object({
+  numero: texto(60),
+  litros: decimal,
+  precioLitro: decimal,
+  direccion: texto(200),
   targa,
   // Solo lo usan OWNER/ADMIN; un CHOFER siempre queda como el chofer de su propio registro.
   driverId: z.preprocess(emptyToUndefined, z.string().uuid("Chofer invalido").optional()),

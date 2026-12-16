@@ -947,6 +947,9 @@ model MancatoPagamento {
   fechaVencimiento  DateTime          @db.Date
   costo             Decimal           @db.Decimal(10, 2)
   sitioWeb          String?
+  // Casello de entrada y de salida, como figuran en el aviso.
+  entrada           String?
+  salida            String?
   fotoKey           String?
   comprobanteKey    String?
   comentarios       String?
@@ -1100,6 +1103,11 @@ model RegistroCombustible {
   fechaHora        DateTime?
   monto            Decimal               @db.Decimal(10, 2)
   metodo           String
+  // Lo que dice el ticket, para la oficina.
+  numero           String?
+  litros           Decimal?              @db.Decimal(10, 3)
+  precioLitro      Decimal?              @db.Decimal(10, 3)
+  direccion        String?
   area             AreaCombustible
   comprobanteKey   String?
   // Servicio al que se imputa (ver combustibleMatching.service.js). Un comprobante pertenece a
@@ -1411,6 +1419,8 @@ model OtroGasto {
   descripcion    String?
   monto          Decimal  @db.Decimal(10, 2)
   fecha          DateTime @db.Date
+  hora           String?
+  direccion      String?
   comprobanteKey String?
 
   estado        OtroGastoEstado @default(PENDIENTE)
@@ -1766,4 +1776,28 @@ model DispositivoConfianza {
 
   @@index([userId])
   @@map("dispositivos_confianza")
+}
+
+// Una foto leida desde "Mis gastos": lo que leyo el telefono, lo que propusieron el bot y la IA, y lo que el chofer confirmo.
+// Las confirmadas son los ejemplos con los que aprende el bot (ver services/lecturaBot.js).
+model LecturaComprobante {
+  id            String    @id @default(uuid())
+  tipo          String // MANCATO | CARBURANTE | OTRO
+  userId        String
+  formato       String    @default("GENERICO") // quien emite el comprobante (gasolinera, autopista)
+  textoOcr      String?
+  propuestaBot  Json?
+  propuestaIa   Json?
+  final         Json?
+  fuente        String // BOT | IA | MANUAL
+  modelo        String?
+  tokensEntrada Int       @default(0)
+  tokensSalida  Int       @default(0)
+  costoUsd      Decimal   @default(0) @db.Decimal(10, 6)
+  createdAt     DateTime  @default(now())
+  confirmadoAt  DateTime?
+
+  @@index([tipo, confirmadoAt])
+  @@index([userId, createdAt])
+  @@map("lecturas_comprobante")
 }

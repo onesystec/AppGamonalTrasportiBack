@@ -36,6 +36,7 @@ import telegramRoutes from "./telegram.routes.js";
 import userRoutes from "./user.routes.js";
 import vehicleRoutes from "./vehicle.routes.js";
 import vencimientosRoutes from "./vencimientos.routes.js";
+import lecturaRoutes from "./lectura.routes.js";
 
 const router = Router();
 
@@ -78,6 +79,7 @@ router.use("/peajes", peajeRoutes);
 router.use("/permisos", permisoRoutes);
 router.use("/trabajos-adicionales", trabajoAdicionalRoutes);
 router.use("/otros-gastos", otroGastoRoutes);
+router.use("/lecturas", lecturaRoutes);
 router.use("/disponibilidad", disponibilidadRoutes);
 router.use("/telegram", telegramRoutes);
 router.use("/integraciones/onesystec", integracionOnesystecRoutes);

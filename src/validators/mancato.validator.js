@@ -66,6 +66,8 @@ export const createMancatoSchema = z.object({
   fecha: dateOnly.refine((value) => value <= romeToday(), "La fecha no puede ser futura"),
   costo,
   sitioWeb: z.preprocess(emptyToUndefined, sitioWeb.optional()),
+  entrada: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
+  salida: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
   comentarios: z.preprocess(emptyToUndefined, z.string().trim().max(1000).optional()),
   // Subido desde dentro de un servicio: queda asignado a ese servicio y tramo, sin esperar a que el sistema lo adivine por la hora.
   recordId: z.preprocess(emptyToUndefined, z.string().uuid("Servicio invalido").optional()),
