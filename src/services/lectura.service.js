@@ -6,6 +6,7 @@ import { getObjectBuffer } from "./storage.service.js";
 import { iaDisponible, leerConIa } from "./lecturaIa.service.js";
 import {
   CAMPOS,
+  buscarMetodo,
   MUESTRAS_PARA_GRADUAR,
   OBLIGATORIOS,
   entrenar,
@@ -48,12 +49,14 @@ export const leerFoto = async (actor, { tipo, textoOcr }, file) => {
   if (!file || !file.mimetype.startsWith("image/")) throw new AppError("Toma una foto del comprobante", 400);
   const texto = textoOcr?.trim() || null;
   const metodos = tipo === "CARBURANTE" ? (await listMetodos()).map((m) => m.nombre) : [];
-  const formato = texto ? formatoDe(tipo, texto, metodos) : "GENERICO";
+  let formato = "GENERICO";
 
   let bot = null;
   let graduado = false;
   if (texto) {
-    bot = predecir(tipo, texto, await modeloDe(tipo), { metodos });
+    const modelo = await modeloDe(tipo);
+    formato = formatoDe(tipo, texto, metodos, modelo);
+    bot = predecir(tipo, texto, modelo, { metodos });
     graduado = rendimiento(tipo, await recientesDe(tipo, formato)).graduado;
   }
   const botBasta = graduado && OBLIGATORIOS[tipo].every((c) => bot.valores[c] && bot.seguridad[c] >= 0.9);
@@ -65,13 +68,24 @@ export const leerFoto = async (actor, { tipo, textoOcr }, file) => {
     if (usadas < TOPE_IA_DIARIO) ia = await leerConIa(tipo, await compressImage(file.buffer));
   }
 
+  // La IA solo ve la foto: si no reconocio una gasolinera conocida y el bot si (por el emisor del ticket), vale la del bot.
+  let marcaDelBot = false;
+  if (tipo === "CARBURANTE" && ia) {
+    // El programa de cobro que imprime el ticket no es la gasolinera.
+    if (/stationway|postpay|nexi|sumup/i.test(ia.valores.metodo ?? "")) ia.valores.metodo = null;
+    const conocida = buscarMetodo(ia.valores.metodo ?? "", metodos);
+    marcaDelBot = !conocida && Boolean(bot?.valores.metodo);
+    if (conocida) ia.valores.metodo = conocida;
+    else if (marcaDelBot) ia.valores.metodo = bot.valores.metodo;
+  }
+
   const leyoIa = Boolean(ia && Object.values(ia.valores).some(Boolean));
   const fuente = leyoIa ? "IA" : bot && Object.keys(bot.valores).length ? "BOT" : "MANUAL";
   const origen = leyoIa ? ia.valores : bot?.valores ?? {};
   const valores = Object.fromEntries(CAMPOS[tipo].map((c) => [c, origen[c] ?? null]));
   const dudosos = CAMPOS[tipo].filter((c) => {
     if (!valores[c]) return true;
-    if (leyoIa) return ia.dudosos.includes(c);
+    if (leyoIa) return !(c === "metodo" && marcaDelBot) && ia.dudosos.includes(c);
     return (bot.seguridad[c] ?? 0) < 0.9;
   });
 
@@ -100,6 +114,7 @@ export const confirmarLectura = async (actor, id, final) => {
   if (lectura.confirmadoAt) return;
   const limpio = Object.fromEntries(CAMPOS[lectura.tipo].map((c) => [c, final?.[c] ? String(final[c]).slice(0, 300) : null]));
   await prisma.lecturaComprobante.update({ where: { id }, data: { final: limpio, confirmadoAt: new Date() } });
+  modelos.delete(lectura.tipo);
   modelos.delete(lectura.tipo);
 };
 

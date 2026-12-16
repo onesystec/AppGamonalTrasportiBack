@@ -26,7 +26,8 @@ import { deleteObject, getSignedUrlForKey, uploadObject } from "./storage.servic
 import { romeHHMM, romeLocalToDate, romeDay } from "../utils/romeTime.js";
 import { compressImage } from "../utils/imageProcessor.js";
 import { COMBUSTIBLE_AREA_KEY } from "../constants/areas.js";
-import { canAccessAreaKey, canAccessRecordArea, combustibleAreaWhere, recordAreaWhere } from "../utils/areaAccess.js";
+import { prisma } from "../config/prisma.js";
+import { canAccessAreaKey, canAccessRecordArea, combustibleAreaWhere, recordAreaKey, recordAreaWhere } from "../utils/areaAccess.js";
 import { AppError } from "../utils/AppError.js";
 import { AREA_VALUES } from "../validators/combustible.validator.js";
 
@@ -181,11 +182,34 @@ const resolveDriverId = (actor, requestedDriverId) => {
   return requestedDriverId;
 };
 
+const AREA_DE_CLAVE = {
+  "dhl-milano": "DHL_MILANO",
+  "dhl-roma": "DHL_ROMA",
+  "ab-service": "AB_SERVICE",
+  "piazza-milano": "EXTRAS_PIAZZA_MILANO",
+  "piazza-roma": "EXTRAS_PIAZZA_ROMA",
+};
+const AREA_DE_VEHICULO = { DHL: "DHL_MILANO", EXTRAS_PIAZZA: "EXTRAS_PIAZZA_MILANO", FARMACIA: "FARMACIA" };
+
+// Sin area elegida: la del servicio al que se imputa; si todavia no tiene, la de la ultima carga del chofer o la del vehiculo.
+const areaPorDefecto = async ({ recordId, driverId, vehicle }) => {
+  if (recordId) {
+    const record = await prisma.record.findUnique({ where: { id: recordId }, select: { spedizzione: true, extrasPiazzaZona: true } });
+    const delServicio = record && AREA_DE_CLAVE[recordAreaKey(record)];
+    if (delServicio) return delServicio;
+  }
+  const ultima = await prisma.registroCombustible.findFirst({ where: { driverId }, orderBy: { createdAt: "desc" }, select: { area: true } });
+  return ultima?.area ?? AREA_DE_VEHICULO[vehicle?.area] ?? "DHL_MILANO";
+};
+
 export const createCombustibleForActor = async (actor, data, files) => {
   const comprobanteFile = files?.comprobante?.[0];
   if (!comprobanteFile) throw new AppError("El comprobante de pago es obligatorio", 400);
   const driverId = resolveDriverId(actor, data.driverId);
-  if (canManageFinance(actor)) assertAreaAllowed(actor, data.area);
+  if (canManageFinance(actor)) {
+    if (!data.area) throw new AppError("Elige el area", 400, { area: ["Elige el area"] });
+    assertAreaAllowed(actor, data.area);
+  }
 
   const fechaHora = romeLocalToDate(data.fecha, data.hora);
   assertNotFuture(fechaHora);
@@ -223,6 +247,8 @@ export const createCombustibleForActor = async (actor, data, files) => {
         fechaHora,
       });
     }
+    const area = data.area ?? (await areaPorDefecto({ recordId: assignment.recordId, driverId, vehicle }));
+    const precioLitro = data.precioLitro ?? (data.litros ? Math.round((data.monto / data.litros) * 1000) / 1000 : null);
     const created = await createCombustibleRecord({
       id,
       targa: data.targa,
@@ -234,10 +260,10 @@ export const createCombustibleForActor = async (actor, data, files) => {
       ...assignment,
       monto: data.monto,
       metodo: cleanMetodo(data.metodo),
-      area: data.area,
+      area,
       numero: data.numero ?? null,
       litros: data.litros ?? null,
-      precioLitro: data.precioLitro ?? null,
+      precioLitro,
       direccion: data.direccion ?? null,
       comprobanteKey,
     });

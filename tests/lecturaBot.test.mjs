@@ -75,3 +75,11 @@ test("no se le exige al bot lo que ni la IA pudo leer", () => {
   assert.equal(acerto("OTRO", bot, final, { direccion: null }), true);
   assert.equal(acerto("OTRO", bot, final, { direccion: "VIA ROMA, 1" }), false);
 });
+
+test("aprende la marca de un ticket que no la dice", () => {
+  const tamoil = "GIOCA SNC\nS.S 415 PAULLESE\nPESCHIERA BORROMEO\nPI E CF 03057720967\nCL.: GAMONAL TRASPORTI\nIMPORTO 46.82";
+  const q8 = "STAZIONE DI SERVIZIO Q8EASY\nSERVIZI E GESTIONI ITALIA SRL\nS.S. SERENISSIMA KM 50\nCREMA\nTOTALE EUR 50,23";
+  const modelo = entrenar("CARBURANTE", [{ textoOcr: tamoil, final: { metodo: "Tamoil" } }]);
+  assert.equal(predecir("CARBURANTE", tamoil.replace("46.82", "78.33"), modelo, { metodos: ["Q8", "Tamoil"] }).valores.metodo, "Tamoil");
+  assert.equal(predecir("CARBURANTE", q8, modelo, { metodos: ["Q8", "Tamoil"] }).valores.metodo, undefined);
+});

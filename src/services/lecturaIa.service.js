@@ -17,8 +17,8 @@ const DESCRIPCION = {
   salida: "casello / estacion de SALIDA de la autopista",
   monto: "importe total pagado en euros, solo el numero con punto decimal",
   litros: "litros cargados, solo el numero con punto decimal",
-  precioLitro: "precio por litro en euros, solo el numero con punto decimal",
-  metodo: "fornitore: nombre corto de la gasolinera o marca (ej. Eni, Q8, Tamoil)",
+  precioLitro: "precio por litro en euros, solo si esta impreso (no lo calcules), solo el numero con punto decimal",
+  metodo: "marca de la gasolinera (Tamoil, Q8, Eni, Esso, IP...), solo si se ve el nombre o el logo de la marca; si solo aparece la empresa que gestiona la estacion, null. STATIONway, PostPay, Nexi o SumUp son programas de cobro, no marcas",
   direccion: "direccion del establecimiento, tal como esta impresa",
   tipo: "en pocas palabras, que se compro o pago (ej. Aceite motor, Lavado, Parcheggio)",
 };
@@ -81,7 +81,8 @@ export const leerConIa = async (tipo, buffer) => {
       const bloque = respuesta.content.find((b) => b.type === "text");
       const { dudosos = [], ...valores } = JSON.parse(bloque.text);
       resultado = { valores, dudosos, modelo };
-      if (OBLIGATORIOS[tipo].every((c) => valores[c])) break;
+      // La marca muchas veces no esta impresa: no justifica repetir la lectura con el modelo caro.
+      if (OBLIGATORIOS[tipo].every((c) => c === "metodo" || valores[c])) break;
     } catch (err) {
       console.error(`[lectura] La IA (${modelo}) fallo: ${err.status ?? ""} ${err.message}`);
     }

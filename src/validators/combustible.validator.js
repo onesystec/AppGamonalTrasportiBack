@@ -67,7 +67,8 @@ export const createCombustibleSchema = z.object({
   driverId: z.preprocess(emptyToUndefined, z.string().uuid("Chofer invalido").optional()),
   monto,
   metodo,
-  area,
+  // El chofer no la elige (la deduce el servidor); la oficina si.
+  area: z.preprocess(emptyToUndefined, area.optional()),
   fecha: fechaNoFutura,
   hora,
   // Solo OWNER/ADMIN: registrar igual aunque parezca un duplicado.

@@ -121,8 +121,41 @@ export const buscarMetodo = (texto, metodos = []) => {
   );
 };
 
-export const formatoDe = (tipo, texto, metodos) =>
-  (tipo === "CARBURANTE" ? buscarMetodo(texto, metodos)?.toUpperCase() : analizar(texto).emisor) ?? "GENERICO";
+// Muchos tickets no dicen la marca, solo la empresa que gestiona la estacion (los de Tamoil dicen "GIOCA SNC"). La
+// relacion se aprende de las fotos confirmadas: la partita IVA y las palabras de la cabecera identifican a la estacion.
+const CORRIENTES = new Set(["STAZIONE", "SERVIZIO", "SERVIZI", "CARBURANTI", "CARBURANTE", "GASOLIO", "DIESEL"]);
+const huellas = (texto) => {
+  const cabecera = analizar(texto).lineas.slice(0, 6).join(" ");
+  const palabrasCabecera = (cabecera.match(/[A-ZÀ-Ü]{5,}/g) ?? []).filter((p) => !CORRIENTES.has(p));
+  return new Set([...palabrasCabecera, ...(cabecera.match(/(?<!\d)\d{11}(?!\d)/g) ?? [])]);
+};
+
+export const aprenderEmisores = (ejemplos) => {
+  const mapa = new Map();
+  for (const { textoOcr, final } of ejemplos) {
+    if (!textoOcr || !final?.metodo) continue;
+    for (const h of huellas(textoOcr)) mapa.set(h, (mapa.get(h) ?? new Set()).add(String(final.metodo).trim()));
+  }
+  return mapa;
+};
+
+// Solo cuentan las huellas vistas con una unica marca; hacen falta dos palabras, o la partita IVA.
+export const metodoPorEmisor = (texto, mapa) => {
+  if (!mapa?.size) return null;
+  const puntos = new Map();
+  for (const h of huellas(texto)) {
+    const marcas = mapa.get(h);
+    if (marcas?.size !== 1) continue;
+    const [marca] = marcas;
+    puntos.set(marca, (puntos.get(marca) ?? 0) + (/^\d{11}$/.test(h) ? 2 : 1));
+  }
+  const [primero, segundo] = [...puntos.entries()].sort((a, b) => b[1] - a[1]);
+  return primero && primero[1] >= 2 && primero[1] > (segundo?.[1] ?? 0) ? primero[0] : null;
+};
+
+export const formatoDe = (tipo, texto, metodos, modelo) =>
+  (tipo === "CARBURANTE" ? (buscarMetodo(texto, metodos) ?? metodoPorEmisor(texto, modelo?.emisores))?.toUpperCase() : analizar(texto).emisor) ??
+  "GENERICO";
 
 const candidatos = (campo, doc) => {
   const buscar = BUSCADORES[campo];
@@ -174,6 +207,7 @@ export const entrenar = (tipo, ejemplos) => {
       }
     }
   }
+  if (tipo === "CARBURANTE") modelo.emisores = aprenderEmisores(ejemplos);
   return modelo;
 };
 
@@ -184,7 +218,7 @@ export const predecir = (tipo, texto, modelo, { metodos = [] } = {}) => {
   const seguridad = {};
   for (const campo of CAMPOS[tipo]) {
     if (campo === "metodo") {
-      const metodo = buscarMetodo(texto, metodos);
+      const metodo = buscarMetodo(texto, metodos) ?? metodoPorEmisor(texto, modelo.emisores);
       if (metodo) Object.assign(valores, { metodo }), (seguridad.metodo = 0.95);
       continue;
     }
