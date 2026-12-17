@@ -1,3 +1,4 @@
+import { etiquetasDeGiro, sinDatosDeParada } from "../utils/paradaGiro.js";
 import { romeDay, romeLocalToDate } from "../utils/romeTime.js";
 
 // Lectura de textos de Extra Piazza: como se juntan las reglas (servicioTexto.service.js), la IA y lo ya confirmado por la oficina.
@@ -24,7 +25,8 @@ const normalizar = (s) =>
 export const lugaresConocidos = (ejemplos) => {
   const vistos = new Map();
   for (const { final } of ejemplos) {
-    for (const direccion of [final?.ritiro, final?.consegna]) {
+    for (const escrita of [final?.ritiro, final?.consegna, ...(final?.paradas ?? [])]) {
+      const direccion = escrita ? sinDatosDeParada(escrita) : null;
       const clave = normalizar(direccion);
       if (!clave || vistos.has(clave) || /^(lugar de espera|giro )/.test(clave)) continue;
       vistos.set(clave, { direccion: String(direccion).trim(), nombre: normalizar(String(direccion).split(",")[0]) });
@@ -78,10 +80,26 @@ const momentoIa = (ia, now) => {
 const NOMBRE_CAMPO = { codigo: "codice", ritiro: "ritiro", consegna: "consegna", dia: "data", hora: "ora", bultos: "colli", pesoKg: "peso", dimensiones: "misure" };
 
 // reglas: lo de parseServicioTexto (con su eta como Date). mercancia: lo de parseMercancia. ia: { valores, dudosos } o null.
+// Paradas de un giro: el numero, el tipo y la hora salen de las reglas (son exactos); la IA puede escribir mejor el lugar, siempre que sea el de esa linea.
+const paradasGiro = (reglas, ia, conocidos) => {
+  const leidas = Array.isArray(ia) ? ia : [];
+  const mismas = leidas.length === reglas.length;
+  return reglas.map((r, i) => {
+    const otra = mismas ? leidas[i] : null;
+    const lugarIa = limpio(otra?.lugar, 120);
+    const esDeLaLinea = lugarIa && normalizar(lugarIa).includes(normalizar(r.lugar).split(" ")[0]);
+    return {
+      ...r,
+      lugar: completarConMemoria(esDeLaLinea ? sinDatosDeParada(lugarIa) : r.lugar, conocidos),
+      referencia: (esDeLaLinea ? limpio(otra.referencia, 40) : null) ?? r.referencia,
+    };
+  });
+};
+
 export const combinarLectura = ({ reglas, mercancia, ia, texto, conocidos = [], now = new Date() }) => {
   const v = ia?.valores ?? {};
-  // Un giro (varias paradas) lo entienden mejor las reglas.
-  const giro = /^Giro \(/.test(reglas.ciudad ?? "");
+  // En un giro la entrega son varias paradas (una por linea de la lista), no una sola direccion.
+  const giro = Boolean(reglas.paradas?.length);
 
   // El codigo de las reglas es exacto; el de la IA solo vale si de verdad esta escrito en el texto.
   const codigoIa = limpio(v.codigo, 100);
@@ -114,6 +132,9 @@ export const combinarLectura = ({ reglas, mercancia, ia, texto, conocidos = [], 
     avisos.push(dudosos.length ? `Letto con l'IA. Da controllare: ${dudosos.join(", ")}.` : "Letto con l'IA: controlla i dati prima di salvare.");
   }
 
+  const paradas = giro ? etiquetasDeGiro(paradasGiro(reglas.paradas, v.paradas, conocidos)) : [];
+  if (giro) avisos.push("Giro: controlla gli indirizzi delle tappe, il messaggio dà solo la località.");
+
   const lugares = [ritiro && { rol: "ritiro", texto: ritiro }, consegna && !giro && { rol: "consegna", texto: consegna }].filter(Boolean);
-  return { codigo, ritiro, consegna, eta, mercancia: merce, avisos, lugares };
+  return { codigo, ritiro, consegna, paradas, eta, mercancia: merce, avisos, lugares };
 };

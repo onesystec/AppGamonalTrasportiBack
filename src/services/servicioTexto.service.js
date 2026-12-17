@@ -1,5 +1,6 @@
 import { parsePais } from "../constants/paises.js";
 import { romeDay, romeLocalToDate } from "../utils/romeTime.js";
+import { etiquetasDeGiro, MAX_PARADAS } from "../utils/paradaGiro.js";
 
 // Lector de textos de servicio (DHL Milano, DHL Roma, AB Service y Extra Piazza): un texto pegado -> los datos que se pueden sacar SOLO con reglas, sin IA y sin costo.
 // Entiende dos formas de texto:
@@ -446,6 +447,36 @@ const findSalidaGiro = (all) => {
   return null;
 };
 
+// Lineas de la lista de un giro: "718310838   CONSEGNA   CASANOVA LONATI   12   G12S4+TT+CMS" (numero, ritiro o consegna, lugar, hora y notas en columnas).
+// El lugar es la primera columna sin las siglas de la estacion o del corriere, que quedan como referencia ("PAVIA   WC MXP" -> Pavia + WC MXP).
+const SIGLAS_PARADA = /\b(?:UPS|BRU|WC|MXP|LIN|FCO|DHL|TNT|FEDEX)\b/gi;
+const HORA_PARADA = /(?:^|\s)(\d{1,2}(?:[:.]\d{2})?\s*-\s*\d{1,2}[:.]\d{2}|\d{1,2}(?:[:.]\d{2})?(?:\s*TAX\b)?)(?=\s|$)/i;
+
+export const paradasDelGiro = (text) =>
+  cleanText(text)
+    .split("\n")
+    .map((l) => l.replace(/[*_]/g, " ").trim())
+    .filter((l) => LINEA_DE_LISTA.test(l))
+    .map((linea) => {
+      const m = /^(\d{9,})\s*(ritiro|co[mn]segna)?[\s:\-–]*(.*)$/i.exec(linea);
+      const resto = m?.[3] ?? "";
+      const hora = HORA_PARADA.exec(resto);
+      const columnas = (hora ? resto.slice(0, hora.index) : resto.split(/\s{2,}|\t/).slice(0, 2).join("  "))
+        .split(/\s{2,}|\t/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const donde = columnas.join(" ");
+      const pueblo = (columnas[0] ?? "").replace(SIGLAS_PARADA, " ").replace(/\s+/g, " ").trim();
+      const referencia = pueblo ? donde.replace(new RegExp(pueblo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), " ").replace(/\s+/g, " ").trim() : "";
+      return {
+        numero: m?.[1] ?? null,
+        tipo: /^ritiro$/i.test(m?.[2] ?? "") ? "ritiro" : "consegna",
+        lugar: pueblo ? titleCase(pueblo) : donde || "?",
+        referencia: referencia || null,
+        hora: hora?.[1].replace(/\s+/g, " ") ?? null,
+      };
+    });
+
 const parseExtraPiazza = (lines, now) => {
   const avisos = [];
   const all = messageLines(lines);
@@ -453,10 +484,14 @@ const parseExtraPiazza = (lines, now) => {
   const giro = /^\d{2}[A-Z]{3,}/.test(codigos[0] ?? "");
   let ritiro;
   let consegna;
+  let paradas = [];
   if (giro) {
     ritiro = findSalidaGiro(all);
-    const tappe = all.filter((l) => LINEA_DE_LISTA.test(l)).length;
-    consegna = tappe ? `Giro (${tappe} tappe)` : null;
+    // "LAINATE" en un giro es la base de World Courier / Cencora (el atajo del formulario).
+    if (/^lainate$/i.test(ritiro ?? "")) ritiro = "Lainate World Courier/Cencora";
+    paradas = paradasDelGiro(lines);
+    consegna = paradas.length ? `Giro (${paradas.length} tappe)` : null;
+    if (paradas.length > MAX_PARADAS) avisos.push(`Il giro ha ${paradas.length} tappe e nel servizio ne stanno ${MAX_PARADAS}: controlla le paradas con la descrizione.`);
   } else {
     ({ ritiro, consegna } = findLugaresExtra(all, false));
   }
@@ -481,6 +516,7 @@ const parseExtraPiazza = (lines, now) => {
     tipoOrigen: null,
     ciudad: consegna,
     ritiro,
+    paradas,
     eta,
     km: null,
     aplicativo: null,

@@ -1,4 +1,5 @@
 import { prisma } from "../config/prisma.js";
+import { sinDatosDeParada } from "../utils/paradaGiro.js";
 import { romeDay, romeHHMM } from "../utils/romeTime.js";
 import { leerServicioConIa } from "./lecturaIa.service.js";
 import { combinarLectura, elegirEjemplos, lugaresConocidos, TIPO_TEXTO_EXTRA } from "./lecturaTexto.js";
@@ -47,7 +48,8 @@ const ejemplosConfirmados = async () => {
         final: {
           codigo: final.codigo ? r.codigo : null,
           ritiro: r.salidaDireccion,
-          consegna: r.stops.at(-1)?.direccion ?? null,
+          consegna: r.stops.length ? sinDatosDeParada(r.stops.at(-1).direccion) : null,
+          paradas: r.stops.length > 1 ? r.stops.map((s) => s.direccion) : null,
           dia: eta ? romeDay(eta) : null,
           hora: eta ? romeHHMM(eta) : null,
           bultos: texto(r.merceBultos),

@@ -8,7 +8,8 @@ import { getSignedUrlForKey } from "./storage.service.js";
 import { geocodeAddress, geocodePreview } from "./geocoding.service.js";
 import { calculateRoute } from "./routing.service.js";
 import { verificarDestino } from "./destinoVerificacion.service.js";
-import { parseMercancia, parseServicioTexto } from "./servicioTexto.service.js";
+import { paradasDelGiro, parseMercancia, parseServicioTexto } from "./servicioTexto.service.js";
+import { etiquetasDeGiro } from "../utils/paradaGiro.js";
 import { leerTextoExtra } from "./lecturaTexto.service.js";
 import { avisarServicioDirecto, intentarServicioDirecto } from "./servicioDirecto.service.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
@@ -59,6 +60,8 @@ const toDto = (s, { office = false, verFotos = false } = {}) => ({
   zona: s.zona ?? null,
   cliente: s.cliente,
   destinazione: s.destinazione,
+  // Giro dejado como pendiente: al completarlo, sus paradas se vuelven a leer del texto.
+  paradas: s.servicio === "EXTRA_PIAZZA" && /^Giro \(/.test(s.destinazione ?? "") ? etiquetasDeGiro(paradasDelGiro(s.descripcion)) : [],
   fechaHora: s.fechaHora,
   etaPendiente: s.etaPendiente,
   km: s.km,
@@ -377,7 +380,7 @@ export const leerTextoForActor = async (actor, { servicio, zona, texto }) => {
   // Extra Piazza no tiene formato fijo: ademas de las reglas lee la IA, que aprende de lo que la oficina deja al guardar.
   const extra = servicio === "EXTRA_PIAZZA" ? await leerTextoExtra(actor, { reglas, mercancia: parseMercancia(reglas.descripcion) }) : null;
   const { eta, ...leido } = extra
-    ? { ...reglas, codigo: extra.codigo, ritiro: extra.ritiro, ciudad: extra.consegna, eta: extra.eta, lugares: extra.lugares, avisos: extra.avisos }
+    ? { ...reglas, codigo: extra.codigo, ritiro: extra.ritiro, ciudad: extra.consegna, paradas: extra.paradas, eta: extra.eta, lugares: extra.lugares, avisos: extra.avisos }
     : reglas;
   // La direccion de entrega se confirma con el pais y el CAP (formato y lo que encuentra Google); si falta el pais se deduce.
   const destino = await verificarDestino(leido);

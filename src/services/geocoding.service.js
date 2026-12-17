@@ -1,8 +1,10 @@
 import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
 import { AppError } from "../utils/AppError.js";
+import { sinDatosDeParada } from "../utils/paradaGiro.js";
 
-const buildQueryKey = (direccion) => direccion.trim().toLowerCase();
+// Las paradas de un giro llevan sus datos entre parentesis: no son parte de la direccion (ver paradaGiro.js).
+const buildQueryKey = (direccion) => sinDatosDeParada(direccion).toLowerCase();
 
 // Estados de Google Geocoding API que no son un resultado valido. OVER_QUERY_LIMIT/
 // UNKNOWN_ERROR pueden ser transitorios (cuota momentanea o hiccup del lado de
@@ -16,7 +18,7 @@ const NO_RESULT_STATUSES = new Set(["ZERO_RESULTS", "INVALID_REQUEST"]);
 // a errores transitorios de Google (cuota, etc.), esos siguen fallando igual que antes.
 const fetchFromGoogle = async (direccion, fallbackAddress) => {
   const url = new URL("https://maps.googleapis.com/maps/api/geocode/json");
-  url.searchParams.set("address", direccion);
+  url.searchParams.set("address", sinDatosDeParada(direccion));
   // Sesga (no filtra de forma estricta) resultados ambiguos hacia Italia, donde
   // opera la empresa; una direccion claramente en otro pais igual resuelve bien.
   url.searchParams.set("region", "it");
