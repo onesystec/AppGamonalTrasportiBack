@@ -27,7 +27,10 @@ const rules = (data, ctx) => {
   }
 };
 
-export const createOtroGastoSchema = z.object(base).superRefine(rules);
+// driverId: solo lo usa la oficina, al cargar la compra de un chofer.
+export const createOtroGastoSchema = z
+  .object({ ...base, driverId: z.preprocess(emptyToUndefined, z.string().uuid("Chofer invalido").optional()) })
+  .superRefine(rules);
 export const updateOtroGastoSchema = z
   .object({ ...base, quitarComprobante: z.preprocess((v) => v === "true" || v === true, z.boolean()) })
   .superRefine(rules);

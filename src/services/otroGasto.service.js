@@ -78,13 +78,18 @@ export const createOtroGastoForActor = async (actor, data, file) => {
   if (actor.cargo !== "CHOFER" && !canManageFinance(actor)) throw new AppError("Solo los choferes cargan sus gastos", 403);
   assertFecha(data.fecha);
   const vehicleId = await resolveVehicleId(data.targa);
+  // La oficina puede cargarlo a nombre de quien hizo la compra; un chofer siempre lo carga al suyo.
+  const driverId = canManageFinance(actor) && data.driverId ? data.driverId : actor.id;
+  if (driverId !== actor.id && !(await prisma.user.findUnique({ where: { id: driverId }, select: { id: true } }))) {
+    throw new AppError("Ese chofer no existe", 400, { driverId: ["No existe"] });
+  }
   const id = randomUUID();
   const comprobanteKey = file ? await uploadComprobante(id, file) : null;
   try {
     const created = await prisma.otroGasto.create({
       data: {
         id,
-        driverId: actor.id,
+        driverId,
         vehicleId,
         concepto: data.concepto,
         descripcion: data.descripcion ?? null,
