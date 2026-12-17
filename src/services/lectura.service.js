@@ -21,6 +21,8 @@ const AUDITORIA = 0.05;
 // Tope de lecturas con IA por persona y dia: nadie puede disparar el gasto.
 const TOPE_IA_DIARIO = 80;
 const EJEMPLOS = 600;
+// Un comprobante en PDF pesa poco: uno mas grande (muchas paginas) se completa a mano para no disparar el gasto.
+const PDF_MAX_IA = 5 * 1024 * 1024;
 
 const modelos = new Map(); // tipo -> { modelo, hasta }
 const modeloDe = async (tipo) => {
@@ -46,7 +48,8 @@ const recientesDe = (tipo, formato) =>
   });
 
 export const leerFoto = async (actor, { tipo, textoOcr }, file) => {
-  if (!file || !file.mimetype.startsWith("image/")) throw new AppError("Toma una foto del comprobante", 400);
+  const esPdf = file?.mimetype === "application/pdf";
+  if (!file || (!esPdf && !file.mimetype.startsWith("image/"))) throw new AppError("Toma una foto o elige el archivo del comprobante", 400);
   const texto = textoOcr?.trim() || null;
   const metodos = tipo === "CARBURANTE" ? (await listMetodos()).map((m) => m.nombre) : [];
   let formato = "GENERICO";
@@ -62,10 +65,12 @@ export const leerFoto = async (actor, { tipo, textoOcr }, file) => {
   const botBasta = graduado && OBLIGATORIOS[tipo].every((c) => bot.valores[c] && bot.seguridad[c] >= 0.9);
 
   let ia = null;
-  if (!botBasta || Math.random() < AUDITORIA) {
+  if ((!botBasta || Math.random() < AUDITORIA) && !(esPdf && file.size > PDF_MAX_IA)) {
     const hoy = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const usadas = await prisma.lecturaComprobante.count({ where: { userId: actor.id, createdAt: { gte: hoy }, tokensEntrada: { gt: 0 } } });
-    if (usadas < TOPE_IA_DIARIO) ia = await leerConIa(tipo, await compressImage(file.buffer));
+    if (usadas < TOPE_IA_DIARIO) {
+      ia = esPdf ? await leerConIa(tipo, file.buffer, "application/pdf") : await leerConIa(tipo, await compressImage(file.buffer));
+    }
   }
 
   // La IA solo ve la foto: si no reconocio una gasolinera conocida y el bot si (por el emisor del ticket), vale la del bot.
