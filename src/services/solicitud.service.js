@@ -9,6 +9,7 @@ import { geocodeAddress, geocodePreview } from "./geocoding.service.js";
 import { calculateRoute } from "./routing.service.js";
 import { verificarDestino } from "./destinoVerificacion.service.js";
 import { parseMercancia, parseServicioTexto } from "./servicioTexto.service.js";
+import { leerTextoExtra } from "./lecturaTexto.service.js";
 import { avisarServicioDirecto, intentarServicioDirecto } from "./servicioDirecto.service.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { ETIQUETAS_APP } from "../constants/etiquetasApp.js";
@@ -372,14 +373,20 @@ const localizarLugares = (lugares = []) =>
 export const leerTextoForActor = async (actor, { servicio, zona, texto }) => {
   assertServicioDelActor(actor, servicio, zona);
   const clients = await prisma.client.findMany({ select: { id: true, nombre: true } });
-  const { eta, ...leido } = parseServicioTexto(texto, { clients, servicio });
+  const reglas = parseServicioTexto(texto, { clients, servicio });
+  // Extra Piazza no tiene formato fijo: ademas de las reglas lee la IA, que aprende de lo que la oficina deja al guardar.
+  const extra = servicio === "EXTRA_PIAZZA" ? await leerTextoExtra(actor, { reglas, mercancia: parseMercancia(reglas.descripcion) }) : null;
+  const { eta, ...leido } = extra
+    ? { ...reglas, codigo: extra.codigo, ritiro: extra.ritiro, ciudad: extra.consegna, eta: extra.eta, lugares: extra.lugares, avisos: extra.avisos }
+    : reglas;
   // La direccion de entrega se confirma con el pais y el CAP (formato y lo que encuentra Google); si falta el pais se deduce.
   const destino = await verificarDestino(leido);
   const parsed = { ...leido, pais: destino.pais, avisos: [...leido.avisos, ...destino.avisos] };
   return {
     ...parsed,
     verificacion: destino.verificacion,
-    mercancia: parseMercancia(parsed.descripcion),
+    mercancia: extra?.mercancia ?? parseMercancia(parsed.descripcion),
+    lecturaId: extra?.lecturaId ?? null,
     lugares: await localizarLugares(parsed.lugares),
     eta: eta?.toISOString() ?? null,
     duplicados: await findDuplicados(parsed),

@@ -15,6 +15,7 @@ import {
   predecir,
   rendimiento,
 } from "./lecturaBot.js";
+import { CAMPOS_TEXTO } from "./lecturaTexto.js";
 
 // Aun graduado, 1 de cada 20 fotos se sigue leyendo con IA para notar si un formato cambio.
 const AUDITORIA = 0.05;
@@ -117,9 +118,9 @@ export const confirmarLectura = async (actor, id, final) => {
   const lectura = await prisma.lecturaComprobante.findUnique({ where: { id }, select: { userId: true, tipo: true, confirmadoAt: true } });
   if (!lectura || lectura.userId !== actor.id) throw new AppError("Lectura no encontrada", 404);
   if (lectura.confirmadoAt) return;
-  const limpio = Object.fromEntries(CAMPOS[lectura.tipo].map((c) => [c, final?.[c] ? String(final[c]).slice(0, 300) : null]));
+  // Sin CAMPOS de comprobante es un texto de servicio (ver lecturaTexto.js).
+  const limpio = Object.fromEntries((CAMPOS[lectura.tipo] ?? CAMPOS_TEXTO).map((c) => [c, final?.[c] ? String(final[c]).slice(0, 300) : null]));
   await prisma.lecturaComprobante.update({ where: { id }, data: { final: limpio, confirmadoAt: new Date() } });
-  modelos.delete(lectura.tipo);
   modelos.delete(lectura.tipo);
 };
 
@@ -127,10 +128,10 @@ export const confirmarLectura = async (actor, id, final) => {
 export const estadoLecturas = async () => {
   const inicioMes = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
   const [formatos, mes, conIa, total] = await Promise.all([
-    prisma.lecturaComprobante.groupBy({ by: ["tipo", "formato"], where: { confirmadoAt: { not: null } }, _count: { _all: true } }),
+    prisma.lecturaComprobante.groupBy({ by: ["tipo", "formato"], where: { tipo: { in: Object.keys(CAMPOS) }, confirmadoAt: { not: null } }, _count: { _all: true } }),
     prisma.lecturaComprobante.aggregate({ where: { createdAt: { gte: inicioMes } }, _sum: { costoUsd: true } }),
-    prisma.lecturaComprobante.count({ where: { createdAt: { gte: inicioMes }, tokensEntrada: { gt: 0 } } }),
-    prisma.lecturaComprobante.count({ where: { createdAt: { gte: inicioMes } } }),
+    prisma.lecturaComprobante.count({ where: { tipo: { in: Object.keys(CAMPOS) }, createdAt: { gte: inicioMes }, tokensEntrada: { gt: 0 } } }),
+    prisma.lecturaComprobante.count({ where: { tipo: { in: Object.keys(CAMPOS) }, createdAt: { gte: inicioMes } } }),
   ]);
   const detalle = await Promise.all(
     formatos.map(async (f) => ({
