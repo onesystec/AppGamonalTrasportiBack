@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { esAortic } from "../utils/aortic.js";
-import { faltaRetiro } from "../utils/retiro.js";
+import { faltaRetiro, salidaAlConfirmar } from "../utils/retiro.js";
 import {
   createRecord as createRecordModel,
   deleteRecordById,
@@ -37,7 +37,10 @@ import { sumMancatosByRecord } from "../models/mancato.model.js";
 import { findVehicleById } from "../models/vehicle.model.js";
 import { kmFacturables } from "../utils/kmFacturables.js";
 import { precioKmAutomatico } from "./tarifas.service.js";
-import { geocodeAddress, geocodeStops } from "./geocoding.service.js";
+import { geocodeAddress, geocodeComponents, geocodeStops } from "./geocoding.service.js";
+import { PAISES } from "../constants/paises.js";
+import { clientePorDefecto } from "../utils/clientePorDefecto.js";
+import { findClients } from "../models/client.model.js";
 import { calculateRoute } from "./routing.service.js";
 import { LOCATION_FRESH_MINUTES } from "./user.service.js";
 import { getFreshVehiclePositionByTarga } from "./velocityFleet.service.js";
@@ -206,6 +209,24 @@ const salidaColumns = (salida) => ({
   salidaLat: salida?.lat ?? null,
   salidaLng: salida?.lng ?? null,
 });
+
+const esDhlAb = (spedizzione) => spedizzione === "DHL" || spedizzione === "AB_SERVICE";
+
+// Si Google no encuentra la calle de un destino unico, se aproxima con lo que va despues de la primera coma (la localidad).
+const localidadEscrita = (direcciones = []) => {
+  if (direcciones.length !== 1 || typeof direcciones[0] !== "string") return undefined;
+  const coma = direcciones[0].indexOf(",");
+  return coma > 0 ? direcciones[0].slice(coma + 1).trim() || undefined : undefined;
+};
+
+// Ciudad y pais (vacio = Italia) del ultimo destino escrito. Una sugerencia con coordenadas no se consulta.
+const ubicacionDe = async (direcciones = []) => {
+  const ultima = direcciones.at(-1);
+  if (typeof ultima !== "string") return {};
+  const partes = await geocodeComponents(ultima).catch(() => null);
+  const pais = partes?.pais && partes.pais !== "IT" && PAISES.includes(partes.pais) ? partes.pais : null;
+  return { ciudad: partes?.localidad ?? null, pais };
+};
 
 // Geocodifica las paradas (en orden) y calcula la ruta salida -> paradas. Devuelve
 // el payload listo para mezclar en la data que se manda a Prisma. fallbackCiudad: si
@@ -647,7 +668,10 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
   // Nada es obligatorio al crear: lo que falte queda con una ficha de relleno o vacio y se marca en Registros.
   const sinChofer = !data.driverId;
   if (sinChofer) data = { ...data, driverId: (await getSinAsignar()).driverId };
-  if (!data.clientId) data = { ...data, clientId: await getSinCliente() };
+  if (!data.clientId) {
+    const habitual = esDhlAb(data.spedizzione) ? clientePorDefecto(data, await findClients()) : null;
+    data = { ...data, clientId: habitual ?? (await getSinCliente()) };
+  }
   if (!data.codigo) data = { ...data, codigo: `${data.spedizzione ?? "EXTRA_PIAZZA"}-${Date.now()}` };
   data = { ...data, descripcion: data.descripcion ?? "", stops: data.stops ?? [] };
 
@@ -678,8 +702,14 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
     skipActiveCheck || skipDriverCheck || sinChofer ? null : assertDriverActivo(data.driverId),
     autoPrice(),
     resolveSalida(salidaInput),
-    geocodeStops(direcciones, data.ciudad),
+    geocodeStops(direcciones, data.ciudad ?? localidadEscrita(direcciones)),
   ]);
+  // En DHL y AB Service la oficina solo escribe la "Entrega": la ciudad y el pais salen de esa direccion.
+  if (esDhlAb(rest.spedizzione) && !rest.ciudad) {
+    const ubicacion = await ubicacionDe(direcciones);
+    if (ubicacion.ciudad) rest.ciudad = ubicacion.ciudad;
+    if (ubicacion.pais && !rest.pais) rest.pais = ubicacion.pais;
+  }
   const { stopsCreate, destinazione, rutaDistanciaKm, rutaDuracionMin, rutaGeometria, rutaCalculadaAt } =
     await buildStopsPipeline(direcciones, data.ciudad, salida ?? defaultSalidaFor(data), geocoded, pasosDe(data));
 
@@ -906,7 +936,9 @@ export const confirmarRetiroForActor = async (actor, id, file) => {
 
   await createFileForRecord(actor, id, "BOLLA", file);
   const ahora = new Date();
-  await updateRecordById(id, { retiroConfirmadoAt: ahora, ...(record.retiroPaqueteAt ? {} : { retiroPaqueteAt: ahora }) });
+  const salida = salidaAlConfirmar(record, ahora);
+  await updateRecordById(id, { retiroConfirmadoAt: ahora, ...(record.retiroPaqueteAt ? {} : { retiroPaqueteAt: ahora }), ...salida });
+  if (salida.fechaRetiro) void rematchAssignmentsForVehicle(record.vehicleId);
   if (record.estado === "IN_SOSPESO") return updateRecordForActor(actor, id, { estado: "IN_CONSEGNA" });
   return getRecordByIdForActor(actor, id);
 };
@@ -1128,9 +1160,12 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
         payload = rest;
       } else {
         const { stopsCreate, destinazione, rutaDistanciaKm, rutaDuracionMin, rutaGeometria, rutaCalculadaAt } =
-          await buildStopsPipeline(direcciones, payload.ciudad ?? record.ciudad, nextSalida, null, nextPasos);
+          await buildStopsPipeline(direcciones, payload.ciudad ?? localidadEscrita(direcciones) ?? record.ciudad, nextSalida, null, nextPasos);
+        // Cambio el destino sin escribir ciudad: se toma la de la nueva direccion.
+        const ubicacion = esDhlAb(rest.spedizzione ?? record.spedizzione) && !("ciudad" in rest) ? await ubicacionDe(direcciones) : {};
         payload = {
           ...rest,
+          ...(ubicacion.ciudad ? { ciudad: ubicacion.ciudad } : {}),
           destinazione,
           rutaDistanciaKm,
           rutaDuracionMin,

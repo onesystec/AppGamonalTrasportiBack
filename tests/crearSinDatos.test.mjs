@@ -12,12 +12,16 @@ Object.assign(process.env, {
 const { prisma } = await import("../src/config/prisma.js");
 const { createRecord } = await import("../src/services/record.service.js");
 const { createRecordSchema } = await import("../src/validators/record.validator.js");
+const { salidaAlConfirmar } = await import("../src/utils/retiro.js");
 
 let creado;
 const tablas = {
   user: { findUnique: async () => ({ id: "d-sin" }) },
   vehiculo: { findUnique: async () => ({ id: "v-sin", categoria: null }) },
-  client: { findFirst: async () => ({ id: "c-sin" }) },
+  client: {
+    findFirst: async () => ({ id: "c-sin" }),
+    findMany: async () => [{ id: "c-dhl", nombre: "DHL Italia" }, { id: "c-roma", nombre: "DHL Roma" }, { id: "c-ab", nombre: "AB Service" }],
+  },
   record: {
     create: async ({ data }) => {
       creado = data;
@@ -61,5 +65,25 @@ describe("crear un servicio con datos incompletos", () => {
     assert.equal(creado.codigo, "GT-1");
     assert.ok(!creado.etaPendiente);
     assert.equal(res.eta.toISOString(), "2026-12-20T14:30:00.000Z");
+  });
+});
+
+describe("cliente por defecto y salida del chofer", () => {
+  test("DHL Milano y AB Service toman su cliente; DHL Roma queda por completar", async () => {
+    await createRecord(createRecordSchema.parse({ spedizzione: "DHL", extrasPiazzaZona: "MILANO", stops: [] }), { actor });
+    assert.equal(creado.clientId, "c-dhl");
+    await createRecord(createRecordSchema.parse({ spedizzione: "AB_SERVICE", stops: [] }), { actor });
+    assert.equal(creado.clientId, "c-ab");
+    await createRecord(createRecordSchema.parse({ spedizzione: "DHL", extrasPiazzaZona: "ROMA", stops: [] }), { actor });
+    assert.equal(creado.clientId, "c-sin");
+  });
+
+  test("la confirmacion marca la salida solo antes de la ETA y sin pisar la que ya tenga", () => {
+    const ahora = new Date("2026-12-20T08:00:00Z");
+    const eta = new Date("2026-12-20T15:00:00Z");
+    assert.deepEqual(salidaAlConfirmar({ eta }, ahora), { fechaRetiro: ahora, fechaServicio: ahora });
+    assert.deepEqual(salidaAlConfirmar({ eta, fechaRetiro: ahora }, ahora), {});
+    assert.deepEqual(salidaAlConfirmar({ eta: new Date("2026-12-20T07:00:00Z") }, ahora), {});
+    assert.deepEqual(salidaAlConfirmar({ eta: new Date("2026-12-23T07:00:00Z") }, ahora), {});
   });
 });

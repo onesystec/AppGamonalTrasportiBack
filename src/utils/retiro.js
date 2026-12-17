@@ -20,3 +20,12 @@ export const assertRetiroConfirmado = (actor, records, actualId) => {
   const cual = falta.id === actualId ? "" : ` de ${falta.codigo}, que va en este viaje`;
   throw new AppError(`Confirma primero el retiro${cual} con la foto de la bolla`, 409);
 };
+
+// La oficina ya no escribe la "Fecha retiro": la marca la confirmacion del chofer. Solo si llega antes de la ETA y en las 24 horas previas;
+// una confirmacion tardia (al terminar) daria horas falsas.
+const VENTANA_RETIRO_MS = 24 * 60 * 60 * 1000;
+export const salidaAlConfirmar = (record, ahora) => {
+  if (record.fechaRetiro || !record.eta) return {};
+  const faltan = new Date(record.eta).getTime() - ahora.getTime();
+  return faltan >= 0 && faltan <= VENTANA_RETIRO_MS ? { fechaRetiro: ahora, fechaServicio: ahora } : {};
+};
