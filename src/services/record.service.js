@@ -20,7 +20,7 @@ import {
   updateRecordById,
 } from "../models/record.model.js";
 import { findUserById, findUserLocationById } from "../models/user.model.js";
-import { purgeFilesForRecord } from "./recordFile.service.js";
+import { createFileForRecord, purgeFilesForRecord } from "./recordFile.service.js";
 import { rematchAssignmentsForVehicle } from "./assignmentRematch.service.js";
 import { getSinAsignar } from "./sinAsignar.service.js";
 import { declararVehiculo } from "./cronologiaVehicular.service.js";
@@ -428,6 +428,7 @@ const toFullResponse = (record) => {
     pasaPorBrennero: Boolean(record.pasaPorBrennero),
     pasaPorFrejus: Boolean(record.pasaPorFrejus),
     retiroPaqueteAt: record.retiroPaqueteAt ?? null,
+    retiroConfirmadoAt: record.retiroConfirmadoAt ?? null,
     mancatos: toMancatosSummary(record.mancatos),
     faltantes: faltantesOf(record),
     compactado: record.compactado ?? null,
@@ -569,6 +570,7 @@ const toChoferResponse = (record) => ({
   eta: record.eta,
   fechaRetiro: record.fechaRetiro,
   retiroPaqueteAt: record.retiroPaqueteAt ?? null,
+  retiroConfirmadoAt: record.retiroConfirmadoAt ?? null,
   reprogramado: record.reprogramadoAt ? { at: record.reprogramadoAt } : null,
   anulado: record.anuladoAt ? { at: record.anuladoAt } : null,
   reprogramadoDe: record.reprogramadoDe ? { recordId: record.reprogramadoDe.id, codigo: record.reprogramadoDe.codigo } : null,
@@ -868,6 +870,24 @@ export const listRecordsSummaryForActor = async (actor, dateRange) => {
   }));
 };
 
+// El chofer confirma que ya tiene el paquete: la foto de la bolla de retiro es obligatoria y va en la misma peticion. El servicio
+// pasa a "En camino" (no a "Retirado", que el sistema trata como servicio terminado).
+export const confirmarRetiroForActor = async (actor, id, file) => {
+  if (!file) throw new AppError("La foto de la bolla de retiro es obligatoria", 400);
+  const record = await findRecordById(id);
+  if (!record) throw new AppError("Registro no encontrado", 404);
+  if (record.driverId !== actor.id) throw new AppError("El servicio no está asignado a ti", 403);
+  if (!OPEN_STATES.includes(record.estado)) throw new AppError("El servicio ya está cerrado", 409);
+  assertChoferConfirmado(actor, record);
+  if (record.retiroConfirmadoAt) return getRecordByIdForActor(actor, id);
+
+  await createFileForRecord(actor, id, "BOLLA", file);
+  const ahora = new Date();
+  await updateRecordById(id, { retiroConfirmadoAt: ahora, ...(record.retiroPaqueteAt ? {} : { retiroPaqueteAt: ahora }) });
+  if (record.estado === "IN_SOSPESO") return updateRecordForActor(actor, id, { estado: "IN_CONSEGNA" });
+  return getRecordByIdForActor(actor, id);
+};
+
 export const getRecordByIdForActor = async (actor, id) => {
   const record = await findRecordById(id);
   if (!record) {
@@ -1049,7 +1069,7 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
     if (payload.driverId) {
       const driver = await assertDriverActivo(payload.driverId);
       if (payload.driverId !== record.driverId) {
-        payload = { ...payload, aceptadoChoferAt: null, aceptacionChofer: OPEN_STATES.includes(payload.estado ?? record.estado) ? estadoAceptacionInicial(driver) : null };
+        payload = { ...payload, retiroConfirmadoAt: null, aceptadoChoferAt: null, aceptacionChofer: OPEN_STATES.includes(payload.estado ?? record.estado) ? estadoAceptacionInicial(driver) : null };
         // Todavia no salio: la matricula del chofer anterior no se le pasa al nuevo.
         if (record.estado === "IN_SOSPESO" && (!payload.vehicleId || payload.vehicleId === record.vehicleId)) {
           payload = { ...payload, vehicleId: (await getSinAsignar()).vehicleId, vehiculoFinalId: null };

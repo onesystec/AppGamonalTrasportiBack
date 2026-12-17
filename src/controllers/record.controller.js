@@ -6,6 +6,7 @@ import {
   reordenarForActor,
 } from "../services/compactado.service.js";
 import {
+  confirmarRetiroForActor,
   aceptarAsignacionChofer,
   listarVehiculosParaAsignacion,
   createRecord,
@@ -304,4 +305,10 @@ export const vehiculosAsignacion = asyncHandler(async (req, res) => {
 export const confirmarVehiculoAsignacion = asyncHandler(async (req, res) => {
   const record = await updateRecordForActor(req.user, req.params.id, req.body, { confirmarVehiculo: true });
   res.json({ success: true, data: { record } });
+});
+
+// Retiro del paquete con la foto de la bolla (chofer).
+export const confirmarRetiro = asyncHandler(async (req, res) => {
+  const record = await confirmarRetiroForActor(req.user, req.params.id, req.file);
+  res.status(200).json({ success: true, data: { record } });
 });

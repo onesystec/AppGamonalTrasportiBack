@@ -11,7 +11,7 @@ Object.assign(process.env, {
 });
 
 const { prisma } = await import("../src/config/prisma.js");
-const { updateRecordForActor } = await import("../src/services/record.service.js");
+const { updateRecordForActor, confirmarRetiroForActor } = await import("../src/services/record.service.js");
 const { registrarEntrega } = await import("../src/services/vehiculoHistorial.service.js");
 
 const vehiculos = [
@@ -105,5 +105,40 @@ describe("matricula del servicio", () => {
     assert.deepEqual(await registrarEntrega(chofer, ["r1"]), []);
     assert.equal(db.records[0].vehiculoFinalId, null);
     assert.equal(db.historial.at(-1).evento, "ENTREGA");
+  });
+});
+
+// El almacenamiento de archivos es externo: aqui no se sube nada.
+const { S3Client } = await import("@aws-sdk/client-s3");
+S3Client.prototype.send = async () => ({});
+const foto = { buffer: Buffer.from("%PDF-1.4 bolla"), mimetype: "application/pdf", originalname: "bolla.pdf", size: 14 };
+
+describe("retiro con foto de la bolla", () => {
+  const aceptado = (extra = {}) => servicio({ aceptacionChofer: "CONFIRMADA", vehicleId: "v-a", ...extra });
+
+  test("sin foto, sin haber aceptado, de otro chofer o ya cerrado no se confirma", async () => {
+    db.records = [aceptado()];
+    await assert.rejects(() => confirmarRetiroForActor(chofer, "r1", undefined), /obligatoria/);
+    await assert.rejects(() => confirmarRetiroForActor({ ...chofer, id: "d2" }, "r1", foto), /no está asignado a ti/);
+    db.records = [servicio()];
+    await assert.rejects(() => confirmarRetiroForActor(chofer, "r1", foto), /Acepta el servicio/);
+    db.records = [aceptado({ estado: "CONSEGNATO" })];
+    await assert.rejects(() => confirmarRetiroForActor(chofer, "r1", foto), /cerrado/);
+    assert.equal(db.records[0].retiroConfirmadoAt, undefined);
+  });
+
+  test("con la foto queda en camino con la hora del retiro", async () => {
+    db.records = [aceptado()];
+    await confirmarRetiroForActor(chofer, "r1", foto);
+    assert.equal(db.records[0].estado, "IN_CONSEGNA");
+    assert.ok(db.records[0].retiroConfirmadoAt instanceof Date);
+    assert.equal(db.records[0].retiroPaqueteAt, db.records[0].retiroConfirmadoAt);
+  });
+
+  test("no pisa la hora de retiro que puso la oficina", async () => {
+    const planificado = new Date("2026-12-17T07:00:00Z");
+    db.records = [aceptado({ retiroPaqueteAt: planificado })];
+    await confirmarRetiroForActor(chofer, "r1", foto);
+    assert.equal(db.records[0].retiroPaqueteAt, planificado);
   });
 });

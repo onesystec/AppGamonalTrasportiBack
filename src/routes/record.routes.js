@@ -25,6 +25,7 @@ import {
   reprogramacionPrevia,
   reprogramar,
   anular,
+  confirmarRetiro,
   fijarKmPago,
   sinSustentar,
   listCompactables,
@@ -180,6 +181,7 @@ router.post(
   validate(createRecordFileSchema),
   createFile
 );
+router.post("/:id/retiro", authorize("CHOFER"), validate(idParamSchema, "params"), upload.single("archivo"), confirmarRetiro);
 router.post("/:id/files/:fileId/reinvia-bolla", validate(bollaReenvioParamSchema, "params"), reinviaBolla);
 router.get("/:id/files", validate(idParamSchema, "params"), listFiles);
 

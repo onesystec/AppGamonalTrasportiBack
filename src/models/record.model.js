@@ -157,6 +157,7 @@ const RECORD_SELECT_LIST = {
   peajesRuta: true,
   recorridoEstado: true,
   retiroPaqueteAt: true,
+  retiroConfirmadoAt: true,
   kilometros: true,
   precioKm: true,
   areaC: true,
