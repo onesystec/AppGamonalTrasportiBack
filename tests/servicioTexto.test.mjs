@@ -34,3 +34,32 @@ test("mercancia: bultos, peso y dimensiones", () => {
   assert.deepEqual(parseMercancia(TEXTO), { bultos: 1, pesoKg: null, dimensiones: null });
   assert.deepEqual(parseMercancia("3 colli\n120 x 80 x 100 cm\nWeight 45,5"), { bultos: 3, pesoKg: 45.5, dimensiones: "120x80x100cm" });
 });
+
+test("Extra Piazza: codigo, retiro debajo de la etiqueta y entrega en el aeropuerto", () => {
+  const texto = [
+    "S20602879",
+    "NUOVO SERVIZIO",
+    "",
+    "STASERA VI PORTERÀ UN MIO AUTISTA QUESTE BOX PER FATE UN SERVIZIO DOMANI",
+    "",
+    "3X 45X45X45 10 KG L’UNA",
+    "",
+    "RITIRO MERCE DA INSERIRE NELLE BOX",
+    "CORDENPHARMA BERGAMO SPA",
+    "VIA BERGAMO 121",
+    "TREVIGLIO 24047",
+    "RIF: CAMBREX UK + PHARMARON BOSTON + CAMBREX USA",
+    "",
+    "ATTIVARE LOGGER E MANDARE LE FOTO",
+    "",
+    "+ INTRODUZIONE MXP",
+    "DOCS SACI",
+  ].join("\n");
+  const r = parseServicioTexto(texto, { servicio: "EXTRA_PIAZZA", now: new Date("2026-12-17T20:00:00Z") });
+  assert.equal(r.codigo, "S20602879");
+  assert.equal(r.shipment, null);
+  assert.equal(r.ritiro, "CORDENPHARMA BERGAMO SPA, VIA BERGAMO 121, TREVIGLIO 24047");
+  assert.equal(r.ciudad, "Malpensa Cargo City");
+  assert.ok(r.avisos.some((a) => a.includes("DOMANI")));
+  assert.deepEqual(parseMercancia(r.descripcion), { bultos: 3, pesoKg: 30, dimensiones: "45X45X45" });
+});

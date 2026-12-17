@@ -300,11 +300,11 @@ const ciudadDeLugar = (texto) => {
 
 // --- Extra Piazza ---
 // No tienen un formato fijo, asi que se buscan las piezas por separado:
-//  - Codigo: "S20602391" (puede haber dos: "S20602375 / S20602381") o el del giro "26WCIMXP0134810", en las primeras lineas. Va a shipment / orderNumero.
+//  - Codigo: "S20602391" (puede haber dos: "S20602375 / S20602381") o el del giro "26WCIMXP0134810", en las primeras lineas. Es el codigo del servicio.
 //  - Dia y hora: "DOMANI ORE 9", "Date: 30th Oct - ... ORE 00.30", "LAINATE ORE 7.30 / domani 28 oct", "PER DOMANI 24/10". La hora es la de "ORE"; el dia,
 //    una fecha escrita ("28 oct", "24/10"), "domani" (solo si va con la hora o al inicio de una linea: "Da consegnare domani" no cuenta) u hoy.
 //  - Lugares: "ritiro: ...", "Luogo di ritiro: ...", "Ritiro" + direccion en las lineas de abajo, "CONSEGNA / COMSEGNA ...", "e portarli ...", o la linea
-//    "Battaglino a Peschiera" que va antes de la consegna. En los giros de Lainate ("26WCIMXP...") el ritiro es el punto de salida y la entrega son las
+//    "Battaglino a Peschiera" que va antes de la consegna. "+ INTRODUZIONE MXP" es la entrega (ingreso de la mercancia en el aeropuerto). En los giros de Lainate ("26WCIMXP...") el ritiro es el punto de salida y la entrega son las
 //    varias paradas de la lista ("Giro (4 tappe)").
 // No se lee ni el cliente, ni el tipo, ni el km (los pone una persona) ni el chofer.
 const CODIGO_EXTRA = /\b(?:S\d{7,9}|\d{2}[A-Z]{3,}[A-Z0-9]*\d{4,})\b/g;
@@ -315,7 +315,13 @@ const MES_NUM = { gen: 1, feb: 2, mar: 3, apr: 4, mag: 5, may: 5, giu: 6, jun: 6
 const DIA_PALABRA = "(?:lunedi|martedi|mercoledi|giovedi|venerdi|sabato|domenica|domani|oggi)";
 const LINEA_DE_LISTA = /^\d{9}/;
 const CARGA = /^\d+\s*(?:x\s*)?(?:colli|collo|pallet|bancal\w*|casse?|box(?:es)?|valigie|kg|kgs)\b|\b(?:pallet|colli|kgs?|cms?)\b/i;
-const ES_ETIQUETA_EXTRA = /^(?:(?:luogo\s+di\s+)?ritiro|co[mn]segn[ae]|consegnare|da\s+consegnare|(?:e\s+)?portarli|date\s*:|eta\b|km\b)/i;
+const ES_ETIQUETA_EXTRA = /^(?:(?:luogo\s+di\s+)?ritiro|co[mn]segn[ae]|consegnare|da\s+consegnare|(?:e\s+)?portarli|(?:\+\s*)?introduzione|date\s*:|eta\b|km\b)/i;
+// Notas que siguen a una direccion y ya no son parte de ella ("RIF: ...", "DOCS SACI", "ATTIVARE LOGGER", "+ ...").
+const ES_NOTA_EXTRA = /^(?:rif\b|ref\b|docs?\b|attivare\b|note\b|\+)/i;
+// Lo que sigue a "Ritiro" a veces no es el lugar sino que se retira ("RITIRO MERCE DA INSERIRE NELLE BOX"): el lugar viene en las lineas de abajo.
+const ES_QUE_SE_RETIRA = /^(?:(?:la|il|i|le)\s+)?(?:merce|materiale|campioni)\b/i;
+// Aeropuertos escritos solo por su sigla -> el nombre que el mapa encuentra (MXP y LIN son los atajos de destino del formulario).
+const AEROPUERTOS = { mxp: "Malpensa Cargo City", lin: "Linate Aeroporto Dogana" };
 const ES_RUIDO_EXTRA = /^(?:nuovo\s+servizio|(?:loading|delivery|unloading)\s+address\s*:?|door|con\s+\w+|com\s+\w+|cassonato|[A-Z]{2}\d{3}[A-Z]{2})$/i;
 
 const sinAcento = (t) => t.normalize("NFD").replace(/\p{M}/gu, "");
@@ -376,12 +382,13 @@ const limpiarLugar = (v) =>
 // El valor que sigue a una etiqueta; si esta vacio o es corto, las lineas de abajo que siguen siendo del lugar (direccion partida en varias lineas).
 const lugarDesdeEtiqueta = (all, i, valor, { max }) => {
   const partes = [];
-  const primero = limpiarLugar(valor);
+  const limpio = limpiarLugar(valor);
+  const primero = ES_QUE_SE_RETIRA.test(limpio) ? "" : limpio;
   if (primero && !CARGA.test(primero)) partes.push(primero);
   else if (primero) return null;
   for (let j = i + 1; j < all.length && partes.length < max; j += 1) {
     const l = all[j];
-    if (ES_ETIQUETA_EXTRA.test(l) || (ES_RUIDO_EXTRA.test(l) && !/^(?:loading|delivery|unloading)/i.test(l))) break;
+    if (ES_ETIQUETA_EXTRA.test(l) || ES_NOTA_EXTRA.test(l) || (ES_RUIDO_EXTRA.test(l) && !/^(?:loading|delivery|unloading)/i.test(l))) break;
     if (/^(?:loading|delivery|unloading)\s+address\s*:?$/i.test(l)) continue;
     if (LINEA_DE_LISTA.test(l) || (/^\d/.test(l) && !/^\d{5}\b/.test(l)) || /^ore\b/i.test(l) || CARGA.test(l) || l.split(" ").length > 8) break;
     const limpia = limpiarLugar(l);
@@ -408,7 +415,7 @@ const findLugaresExtra = (all, giro) => {
       }
     }
     if (!consegna) {
-      const m = /^(?:co[mn]segn[ae]|consegnare|da\s+consegnare|(?:e\s+)?portarli(?:\s+(?:a|al|in))?(?:\s+magazzino)?)\b[\s:.\-–]*(.*)$/i.exec(l);
+      const m = /^(?:co[mn]segn[ae]|consegnare|da\s+consegnare|(?:e\s+)?portarli(?:\s+(?:a|al|in))?(?:\s+magazzino)?|(?:\+\s*)?introduzione(?:\s+(?:a|al|in|presso))?)\b[\s:.\-–]*(.*)$/i.exec(l);
       if (m) {
         consegna = lugarDesdeEtiqueta(all, i, m[1], { max: 2 });
         iConsegna = i;
@@ -425,7 +432,7 @@ const findLugaresExtra = (all, giro) => {
       break;
     }
   }
-  return { ritiro, consegna };
+  return { ritiro, consegna: AEROPUERTOS[consegna?.toLowerCase()] ?? consegna };
 };
 
 // Giro (26WCIMXP...): el punto de salida es la primera linea con un lugar (sin la hora ni el dia), y las paradas son las lineas de la lista.
@@ -454,6 +461,8 @@ const parseExtraPiazza = (lines, now) => {
     ({ ritiro, consegna } = findLugaresExtra(all, false));
   }
   const eta = findEtaExtra(lines, now, avisos);
+  // "Fate un servizio domani" sin hora: sin fecha de retiro el servicio quedaria en el dia de hoy.
+  if (!eta && /\bdomani\b/i.test(lines)) avisos.push("Il testo dice DOMANI ma senza ora: metti l'ETA con la data di domani, altrimenti il servizio resta nel giorno di oggi.");
 
   if (!ritiro) avisos.push('Luogo di ritiro non trovato (scrivilo come "Ritiro: via ... città").');
   if (!consegna) avisos.push('Luogo di consegna non trovato (scrivilo come "Consegna: via ... città").');
@@ -462,6 +471,7 @@ const parseExtraPiazza = (lines, now) => {
   const lugares = [ritiro && { rol: "ritiro", texto: ritiro }, consegna && !giro && { rol: "consegna", texto: consegna }].filter(Boolean);
   return {
     descripcion: lines,
+    codigo: codigos.join(" / ") || null,
     // Extra Piazza (Milano y Roma) no tiene Shipment ni Order: no se devuelven ni se piden.
     shipment: null,
     orderNumero: null,
@@ -484,10 +494,16 @@ export const parseMercancia = (lines) => {
   const bultos = /(?:^|\n)\s*(\d{1,4})\s*(?:x\s*)?(?:part[ei]|coll[oi]|pallets?|bancal[ei]|scatol[ae]|box(?:es)?|cass[ae])\b/i.exec(lines);
   const peso = /\bWeight\s*[:=]?\s*(\d+(?:[.,]\d+)?)/i.exec(lines) ?? /(?:^|[\s:])(\d+(?:[.,]\d+)?)\s*(?:kg|kgs)\b/i.exec(lines);
   const dimensiones = /(\d{1,4}\s*[x×]\s*\d{1,4}(?:\s*[x×]\s*\d{1,4})+(?:\s*cm)?)/i.exec(lines);
+  // "3X 45X45X45 10 KG L'UNA": tres cajas de 45x45x45, y el peso es de cada una.
+  const cajas = /(?:^|\n)\s*(\d{1,3})\s*x\s+(\d{1,4}(?:\s*[x×]\s*\d{1,4}){2}(?:\s*cm)?)/i.exec(lines);
+  const cantidad = cajas ? Number(cajas[1]) : bultos ? Number(bultos[1]) : null;
+  const cadaUno = /\bkgs?\b\.?\s*(?:l['’]\s*un[oa]|cad\b|cadaun[oa]|each)/i.test(lines);
+  const kilos = peso ? Number(peso[1].replace(",", ".")) : null;
+  const medidas = cajas?.[2] ?? dimensiones?.[1];
   return {
-    bultos: bultos ? Number(bultos[1]) : null,
-    pesoKg: peso ? Number(peso[1].replace(",", ".")) : null,
-    dimensiones: dimensiones ? dimensiones[1].replace(/\s+/g, "") : null,
+    bultos: cantidad,
+    pesoKg: kilos != null && cadaUno && cantidad ? kilos * cantidad : kilos,
+    dimensiones: medidas ? medidas.replace(/\s+/g, "") : null,
   };
 };
 
