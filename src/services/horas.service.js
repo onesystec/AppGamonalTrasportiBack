@@ -11,6 +11,7 @@ import { planesDelViaje, repartirKm, repartoMeta } from "../utils/kmReparto.js";
 import { computePayIfApproved, computeServicePay } from "./finanzas.service.js";
 import { ensureKmhPago } from "./velocidadPago.service.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
+import { registrarEntrega } from "./vehiculoHistorial.service.js";
 import { rematchAssignmentsForVehicle } from "./assignmentRematch.service.js";
 import { assertAccess, assertChoferConfirmado, spedizzioneFilterForActor, toJornada } from "./record.service.js";
 import { idsDeLaOficina } from "./oficinaAvisos.service.js";
@@ -198,7 +199,10 @@ export const submitHoursForActor = async (actor, id, body) => {
     if (others.length > 0) await setGroupKm(others, record.id, kmRepartidos.meta);
   }
   // Cambiar el estado puede cambiar a que servicio pertenece un peaje o una carga de combustible.
-  if (markDelivered) await rematchAssignmentsForVehicle(record.vehicleId);
+  if (markDelivered) {
+    for (const vehicleId of await registrarEntrega(actor, tripMembers?.length > 1 ? tripMembers.map((m) => m.id) : [id])) await rematchAssignmentsForVehicle(vehicleId);
+    await rematchAssignmentsForVehicle(record.vehicleId);
+  }
   // Terminar el viaje compacto entrega todos sus servicios.
   if (updated.compactadoId && updated.estado === "CONSEGNATO") await markGroupDelivered(updated.compactadoId);
   // App conectada (App Piazza): se le avisa el nuevo estado del servicio (y de los del viaje, si se entregaron juntos).
@@ -256,7 +260,12 @@ export const closeServiceForActor = async (actor, id, body) => {
     ...(body.comentarios ? { comentarios: body.comentarios } : {}),
   });
   if (aprobacion.horasEstado === "PENDIENTE") void notifyReviewers(updated, `${actor.nombre} ${actor.apellido}`.trim(), body.esperaMin);
-  if (markDelivered) await rematchAssignmentsForVehicle(record.vehicleId);
+  if (markDelivered) {
+    // Con que matricula se entrego (en un viaje compacto, todos sus servicios).
+    const entregados = record.compactadoId ? (await findGroupMembers(record.compactadoId)).map((m) => m.id) : [id];
+    for (const vehicleId of await registrarEntrega(actor, entregados)) await rematchAssignmentsForVehicle(vehicleId);
+    await rematchAssignmentsForVehicle(record.vehicleId);
+  }
   if (updated.compactadoId && updated.estado === "CONSEGNATO") await markGroupDelivered(updated.compactadoId);
   void (updated.compactadoId && updated.estado === "CONSEGNATO" ? sincronizzaAperti() : sincronizzaSicuro({ recordId: id }));
   // El pago usa los km del circuito: se asegura que este servicio lo tenga calculado.

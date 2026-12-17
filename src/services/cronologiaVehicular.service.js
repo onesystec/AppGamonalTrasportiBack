@@ -109,6 +109,8 @@ export const contextoVehiculo = async (actor) => {
   const holder = vehicle && history.openByPlate.get(plateKey(vehicle.targa));
   return {
     vehicles,
+    // La matricula que declaro la ultima vez: es la que recibe un servicio al aceptarlo.
+    actual: (latestDeclaration?.targa && vehicles.find((item) => plateKey(item.targa) === plateKey(latestDeclaration.targa))) || null,
     lastService: lastService ? { targa: lastService.targa, fecha: lastService.fecha } : null,
     suggested: vehicle && (!holder || holder.driver.id === actor.id) &&
       (current || !latestDeclaration || latestDeclaration.fecha < lastService.fecha) ? vehicle : null,

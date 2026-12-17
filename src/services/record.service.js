@@ -22,6 +22,9 @@ import {
 import { findUserById, findUserLocationById } from "../models/user.model.js";
 import { purgeFilesForRecord } from "./recordFile.service.js";
 import { rematchAssignmentsForVehicle } from "./assignmentRematch.service.js";
+import { getSinAsignar } from "./sinAsignar.service.js";
+import { declararVehiculo } from "./cronologiaVehicular.service.js";
+import { anotarVehiculo, EVENTOS_VEHICULO, registrarEntrega, vehiculoActualDe } from "./vehiculoHistorial.service.js";
 import { computeRecorridoSafe } from "./recorridoReal.service.js";
 import { syncRelevoForRecord } from "./traspaso.service.js";
 import { groupFuelByRecord } from "../models/combustible.model.js";
@@ -110,8 +113,9 @@ export const assertChoferConfirmado = (actor, record) => {
   }
 };
 
+// Cualquiera que maneje el servicio (chofer, o un responsable en modo chofer) lo acepta: ahi recibe la matricula.
 export const estadoAceptacionInicial = (driver) =>
-  driver?.cargo === "CHOFER" && driver.correoElectronico !== SIN_ASIGNAR_CORREO ? "PENDIENTE" : null;
+  driver && driver.correoElectronico !== SIN_ASIGNAR_CORREO ? "PENDIENTE" : null;
 
 const flotaDisponible = { estado: "DISPONIBLE", archivado: false, targa: { not: SIN_ASIGNAR_TARGA } };
 
@@ -441,7 +445,8 @@ const toFullResponse = (record) => {
     mercePesoKg: record.mercePesoKg ?? null,
     merceDimensiones: record.merceDimensiones ?? null,
     merceBultos: record.merceBultos ?? null,
-    bollas: record.files?.length ?? 0,
+    bollasRetiro: record.files?.filter((f) => f.tipoArchivo === "BOLLA").length ?? 0,
+    bollasEntrega: record.files?.filter((f) => f.tipoArchivo === "FOTO_ENTREGA").length ?? 0,
     spedizzione: record.spedizzione,
     extrasPiazzaZona: record.extrasPiazzaZona,
     salida: salidaOf(record),
@@ -458,6 +463,7 @@ const toFullResponse = (record) => {
     horasNoche: record.horasNoche,
     tiempoEspera: record.tiempoEspera,
     jornada: toJornada(record),
+    vehiculoHistorial: record.vehiculoHistorial ?? [],
     vehiculoFinal: record.vehiculoFinal ?? null,
     relevo: toRelevo(record),
     origen: toOrigen(record),
@@ -623,6 +629,10 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
     throw new AppError("No tienes permisos para crear un registro fuera de tu area", 403);
   }
 
+  // La oficina solo elige el chofer: sin vehiculo, el servicio nace sin matricula y la recibe cuando el chofer lo acepta.
+  const sinMatricula = !data.vehicleId;
+  if (sinMatricula) data = { ...data, vehicleId: (await getSinAsignar()).vehicleId };
+
   const { stops: direcciones, salida: salidaInput, ...rest } = data;
   // AORTIC (Medtronic critico): lo que diga el formulario o, si no dice, lo que se lea en la descripcion.
   rest.aortic = rest.aortic ?? esAortic(rest.descripcion);
@@ -671,7 +681,7 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
   // Los choferes suelen subir un peaje antes de que la oficina cargue el servicio: ahora que
   // existe, los mancatos "en espera" de este vehiculo se vuelven a evaluar. Se hace DESPUES de responder (revisa decenas de
   // peajes uno por uno y no cambia nada de lo que se devuelve): quien carga el servicio no tiene por que esperarlo.
-  void rematchAssignmentsForVehicle(record.vehicleId);
+  if (!sinMatricula) void rematchAssignmentsForVehicle(record.vehicleId);
   // El circuito (km con vuelta al lugar de espera) es la base del pago al chofer: se calcula apenas existe el servicio.
   void ensureCircuitSafe(record.id);
 
@@ -990,22 +1000,23 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
     throw new AppError("No tienes permisos para mover este registro fuera de tu area", 403);
   }
 
+  let vehiculoAceptado = null;
   if (confirmarVehiculo) {
-    const tieneVehiculo = record.vehicle?.targa && record.vehicle.targa !== SIN_ASIGNAR_TARGA;
-    if (tieneVehiculo && data.vehicleId && data.vehicleId !== record.vehicleId) {
-      throw new AppError("La oficina ya ha asignado un vehículo para este servicio", 409);
-    }
-    const vehicleId = tieneVehiculo ? record.vehicleId : data.vehicleId;
-    if (record.aceptacionChofer === "CONFIRMADA" && record.vehicleId === vehicleId) {
+    if (record.aceptacionChofer === "CONFIRMADA" && (!data.vehicleId || record.vehicleId === data.vehicleId)) {
       void sincronizzaSicuro({ recordId: id });
       return toResponse(record, actor);
     }
     if (!requiereConfirmacionChofer(record)) throw new AppError("El servicio no está pendiente de aceptación", 409);
-    if (!vehicleId) throw new AppError("Selecciona un vehículo para aceptar el servicio", 400);
-    if (!tieneVehiculo) {
-      const vehiculo = await prisma.vehiculo.findFirst({ where: { id: vehicleId, ...flotaDisponible }, select: { id: true } });
-      if (!vehiculo) throw new AppError("El vehículo ya no está disponible", 409);
-    }
+    // La matricula es la que el chofer declaro al entrar; si elige otra al aceptar, pasa a ser la suya.
+    const actual = await vehiculoActualDe(record.driverId);
+    const vehicleId = data.vehicleId ?? actual?.id;
+    if (!vehicleId) throw new AppError("Indica con qué vehículo harás el servicio", 400);
+    vehiculoAceptado =
+      actual?.id === vehicleId
+        ? actual
+        : await prisma.vehiculo.findFirst({ where: { id: vehicleId, ...flotaDisponible }, select: { id: true, targa: true, modelo: true } });
+    if (!vehiculoAceptado) throw new AppError("El vehículo ya no está disponible", 409);
+    if (actual?.id !== vehicleId) await declararVehiculo(actor, { vehicleId, continuar: false });
     data = {
       ...(vehicleId !== record.vehicleId ? { vehicleId } : {}),
       aceptacionChofer: "CONFIRMADA",
@@ -1039,6 +1050,10 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
       const driver = await assertDriverActivo(payload.driverId);
       if (payload.driverId !== record.driverId) {
         payload = { ...payload, aceptadoChoferAt: null, aceptacionChofer: OPEN_STATES.includes(payload.estado ?? record.estado) ? estadoAceptacionInicial(driver) : null };
+        // Todavia no salio: la matricula del chofer anterior no se le pasa al nuevo.
+        if (record.estado === "IN_SOSPESO" && (!payload.vehicleId || payload.vehicleId === record.vehicleId)) {
+          payload = { ...payload, vehicleId: (await getSinAsignar()).vehicleId, vehiculoFinalId: null };
+        }
       }
     }
 
@@ -1163,6 +1178,18 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
     ? await guardarAsignacionChofer(record, payload)
     : await updateRecordById(id, payload);
   if (viaje.estadoViaje) await setGroupOpenEstado(record.compactadoId, viaje.estadoViaje);
+  if (confirmarVehiculo) {
+    await anotarVehiculo({ recordId: id, evento: EVENTOS_VEHICULO.RETIRO, vehiculo: vehiculoAceptado, driver: actor });
+  } else if (!isPrivileged(actor) && payload.estado === "CONSEGNATO" && record.estado !== "CONSEGNATO") {
+    for (const vehicleId of await registrarEntrega(actor, [id])) void rematchAssignmentsForVehicle(vehicleId);
+  } else if (isPrivileged(actor) && record.driverId === updated.driverId) {
+    // La oficina corrigio a mano la matricula: queda quien lo hizo.
+    for (const campo of ["vehicle", "vehiculoFinal"]) {
+      if (updated[campo]?.targa && updated[campo].targa !== record[campo]?.targa) {
+        await anotarVehiculo({ recordId: id, evento: EVENTOS_VEHICULO.CORRECCION, vehiculo: updated[campo], driver: updated.driver, autor: actor });
+      }
+    }
+  }
   // Si el servicio vino de una app conectada (App Piazza), se le avisa el cambio de estado, chofer o vehiculo (solo manda si algo cambio).
   if (confirmarVehiculo || updated.estado !== record.estado || updated.driverId !== record.driverId || updated.vehicleId !== record.vehicleId) void sincronizzaSicuro({ recordId: id });
   if (viaje.estadoViaje) void sincronizzaAperti();

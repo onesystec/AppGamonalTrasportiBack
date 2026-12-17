@@ -791,6 +791,8 @@ model Record {
   combustibles RegistroCombustible[]
   solicitud    SolicitudServicio?
 
+  vehiculoHistorial RecordVehiculoHistorial[]
+
   @@index([fechaServicio])
   @@index([driverId])
   @@index([horasEstado])
@@ -832,6 +834,22 @@ model GeocodeCache {
   createdAt DateTime @default(now())
 
   @@map("geocode_cache")
+}
+
+// Con que matricula se retiro y se entrego cada servicio (y las correcciones de la oficina). Se guarda el texto, no la relacion: es una foto del momento.
+model RecordVehiculoHistorial {
+  id           String   @id @default(uuid())
+  recordId     String
+  record       Record   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  evento       String // RETIRO, ENTREGA o CORRECCION
+  targa        String
+  modelo       String?
+  driverNombre String
+  autorNombre  String?
+  fecha        DateTime @default(now())
+
+  @@index([recordId, fecha])
+  @@map("record_vehiculo_historial")
 }
 
 model RecordFile {

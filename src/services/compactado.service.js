@@ -95,7 +95,8 @@ const loadForCompact = async (actor, ids, groupId = null) => {
   }
   // Mismo vehiculo, salvo los anulados: despues de anular, el chofer puede seguir con otro servicio en otro vehiculo (por ejemplo,
   // se queda en la frontera a recibir un paquete de otro chofer). Los servicios que se hicieron si comparten vehiculo.
-  const hechos = ordered.filter((r) => r.estado !== "ANNULLATO");
+  // Los que aun no tienen matricula (nadie los acepto todavia) no cuentan.
+  const hechos = ordered.filter((r) => r.estado !== "ANNULLATO" && r.vehicle.targa !== "SIN-ASIGNAR");
   const base = hechos[0];
   const otroVehiculo = base ? hechos.find((r) => r.vehicleId !== base.vehicleId) : null;
   if (otroVehiculo) {

@@ -106,7 +106,8 @@ const pedidoFields = {
 
 export const createRecordSchema = z.object({
   driverId: z.string().uuid("driverId invalido"),
-  vehicleId: z.string().uuid("vehicleId invalido"),
+  // Opcional: la matricula la pone la app cuando el chofer acepta.
+  vehicleId: z.string().uuid("vehicleId invalido").optional(),
   clientId: z.string().uuid("clientId invalido"),
   // Ya no se carga: el dia del servicio es el de la salida (Fecha retiro) o, si no hay, el de la ETA. Se acepta (y se
   // usa si no hay hora de salida) por los servicios que entran por Telegram.

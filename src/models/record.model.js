@@ -1,6 +1,6 @@
 import { prisma } from "../config/prisma.js";
 import { romeDay } from "../utils/romeTime.js";
-import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
+import { SIN_ASIGNAR_CORREO } from "../constants/sinAsignar.js";
 
 const PERSON = { select: { id: true, nombre: true, apellido: true } };
 
@@ -41,13 +41,14 @@ const REPROGRAMACION_SELECT = {
 };
 
 const RECORD_INCLUDE = {
+  vehiculoHistorial: { orderBy: { fecha: "asc" } },
   ...TRASPASO_SELECT,
   ...REPROGRAMACION_SELECT,
   driver: { select: { id: true, nombre: true, apellido: true } },
   vehicle: { select: { id: true, targa: true, modelo: true, categoria: true } },
   vehiculoFinal: { select: { id: true, targa: true, modelo: true } },
   client: { select: { id: true, nombre: true } },
-  files: { where: { tipoArchivo: "BOLLA" }, select: { id: true } },
+  files: { where: { tipoArchivo: { in: ["BOLLA", "FOTO_ENTREGA"] } }, select: { id: true, tipoArchivo: true } },
   // Si el servicio vino de una app conectada (App Piazza): de que empresa (insignia "Da ..." en el detalle).
   solicitud: { select: { recordRemotoId: true, collegamento: { select: { remotoNome: true } } } },
   stops: { orderBy: { orden: "asc" } },
@@ -121,7 +122,7 @@ const RECORD_SELECT_LIST = {
   merceDimensiones: true,
   merceBultos: true,
   // Cuantas fotos de la bolla hay (columna "Bolla" de Registros).
-  files: { where: { tipoArchivo: "BOLLA" }, select: { id: true } },
+  files: { where: { tipoArchivo: { in: ["BOLLA", "FOTO_ENTREGA"] } }, select: { id: true, tipoArchivo: true } },
   spedizzione: true,
   extrasPiazzaZona: true,
   origenExternoId: true,
@@ -439,7 +440,8 @@ export const findRecordsSinAsignar = ({ spedizzioneFilter } = {}) =>
   prisma.record.findMany({
     where: {
       estado: { in: EN_PROCESO_ESTADOS },
-      OR: [{ driver: { correoElectronico: SIN_ASIGNAR_CORREO } }, { vehicle: { targa: SIN_ASIGNAR_TARGA } }],
+      // La matricula no cuenta: la pone la app cuando el chofer acepta.
+      driver: { correoElectronico: SIN_ASIGNAR_CORREO },
       // Los de una app conectada (App Piazza) ya estan en la lista del dia, donde se les asigna chofer y vehiculo: no se repiten arriba.
       NOT: { solicitud: { is: { collegamentoId: { not: null } } } },
       ...(spedizzioneFilter ?? {}),
