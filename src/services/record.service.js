@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { esAortic } from "../utils/aortic.js";
+import { faltaRetiro } from "../utils/retiro.js";
 import {
   createRecord as createRecordModel,
   deleteRecordById,
@@ -429,6 +430,7 @@ const toFullResponse = (record) => {
     pasaPorFrejus: Boolean(record.pasaPorFrejus),
     retiroPaqueteAt: record.retiroPaqueteAt ?? null,
     retiroConfirmadoAt: record.retiroConfirmadoAt ?? null,
+    retiroPendiente: faltaRetiro(record),
     mancatos: toMancatosSummary(record.mancatos),
     faltantes: faltantesOf(record),
     compactado: record.compactado ?? null,
@@ -571,6 +573,7 @@ const toChoferResponse = (record) => ({
   fechaRetiro: record.fechaRetiro,
   retiroPaqueteAt: record.retiroPaqueteAt ?? null,
   retiroConfirmadoAt: record.retiroConfirmadoAt ?? null,
+  retiroPendiente: faltaRetiro(record),
   reprogramado: record.reprogramadoAt ? { at: record.reprogramadoAt } : null,
   anulado: record.anuladoAt ? { at: record.anuladoAt } : null,
   reprogramadoDe: record.reprogramadoDe ? { recordId: record.reprogramadoDe.id, codigo: record.reprogramadoDe.codigo } : null,
@@ -1045,6 +1048,11 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
     };
   } else {
     assertChoferConfirmado(actor, record);
+  }
+
+  // El chofer no puede darlo por terminado sin haber confirmado el retiro.
+  if (actor.cargo === "CHOFER" && data.estado !== record.estado && ["CONSEGNATO", "RITIRATO"].includes(data.estado) && faltaRetiro(record)) {
+    throw new AppError("Confirma primero el retiro con la foto de la bolla", 409);
   }
 
   let payload = data;

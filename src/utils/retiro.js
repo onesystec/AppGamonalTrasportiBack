@@ -1,0 +1,22 @@
+// Antes de terminar un servicio el chofer tiene que haber confirmado el retiro con la foto de la bolla (ver confirmarRetiroForActor).
+import { AppError } from "./AppError.js";
+import { romeDay } from "./romeTime.js";
+
+// Los servicios de dias anteriores se terminan sin ella: cuando se empezo a pedir ya habian entregado la bolla de retiro.
+export const RETIRO_OBLIGATORIO_DESDE = "2026-12-17";
+
+// Quien recibe el paquete de otro chofer (servicioOrigenId) no tiene bolla de retiro que fotografiar.
+export const faltaRetiro = (record) =>
+  !record.retiroConfirmadoAt &&
+  !record.servicioOrigenId &&
+  !record.servicioOrigen &&
+  ["IN_SOSPESO", "IN_CONSEGNA"].includes(record.estado) &&
+  romeDay(record.fechaServicio) >= RETIRO_OBLIGATORIO_DESDE;
+
+export const assertRetiroConfirmado = (actor, records, actualId) => {
+  if (actor.cargo !== "CHOFER") return;
+  const falta = records.find((r) => r.driverId === actor.id && faltaRetiro(r));
+  if (!falta) return;
+  const cual = falta.id === actualId ? "" : ` de ${falta.codigo}, que va en este viaje`;
+  throw new AppError(`Confirma primero el retiro${cual} con la foto de la bolla`, 409);
+};

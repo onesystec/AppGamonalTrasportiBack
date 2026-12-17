@@ -12,6 +12,8 @@ Object.assign(process.env, {
 
 const { prisma } = await import("../src/config/prisma.js");
 const { updateRecordForActor, confirmarRetiroForActor } = await import("../src/services/record.service.js");
+const { closeServiceForActor } = await import("../src/services/horas.service.js");
+const { faltaRetiro } = await import("../src/utils/retiro.js");
 const { registrarEntrega } = await import("../src/services/vehiculoHistorial.service.js");
 
 const vehiculos = [
@@ -140,5 +142,29 @@ describe("retiro con foto de la bolla", () => {
     db.records = [aceptado({ retiroPaqueteAt: planificado })];
     await confirmarRetiroForActor(chofer, "r1", foto);
     assert.equal(db.records[0].retiroPaqueteAt, planificado);
+  });
+});
+
+describe("sin retiro confirmado no se termina", () => {
+  const enCurso = (extra = {}) => servicio({ aceptacionChofer: "CONFIRMADA", vehicleId: "v-a", estado: "IN_CONSEGNA", ...extra });
+  const entregar = () => updateRecordForActor(chofer, "r1", { estado: "CONSEGNATO" });
+
+  test("ni cambiando el estado ni cerrando el servicio", async () => {
+    db.records = [enCurso()];
+    await assert.rejects(entregar, /Confirma primero el retiro/);
+    await assert.rejects(() => closeServiceForActor(chofer, "r1", { esperaMin: 0 }), /Confirma primero el retiro/);
+    assert.equal(db.records[0].estado, "IN_CONSEGNA");
+  });
+
+  test("con el retiro confirmado se entrega", async () => {
+    db.records = [enCurso({ retiroConfirmadoAt: new Date() })];
+    await entregar();
+    assert.equal(db.records[0].estado, "CONSEGNATO");
+  });
+
+  test("no se pide a los servicios de dias anteriores ni a quien recibe de otro chofer", () => {
+    assert.equal(faltaRetiro(enCurso()), true);
+    assert.equal(faltaRetiro(enCurso({ fechaServicio: new Date("2026-12-16T10:00:00Z") })), false);
+    assert.equal(faltaRetiro(enCurso({ servicioOrigenId: "r0" })), false);
   });
 });

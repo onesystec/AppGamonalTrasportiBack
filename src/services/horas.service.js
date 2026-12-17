@@ -1,3 +1,4 @@
+import { assertRetiroConfirmado } from "../utils/retiro.js";
 import { canManageFinance } from "../utils/financeAccess.js";
 import { findGroupMembers, markGroupDelivered, setGroupKm } from "../models/compactado.model.js";
 import { findRecordById, findRecordsByHorasEstado, updateRecordById } from "../models/record.model.js";
@@ -154,6 +155,7 @@ export const submitHoursForActor = async (actor, id, body) => {
   }
 
   const markDelivered = body.entregado === true && !["CONSEGNATO", "RITIRATO"].includes(record.estado);
+  if (markDelivered) assertRetiroConfirmado(actor, tripMembers?.length ? tripMembers : [record], record.id);
   const now = new Date();
   const data = {
     ...(markDelivered ? { estado: "CONSEGNATO" } : {}),
@@ -253,6 +255,7 @@ export const closeServiceForActor = async (actor, id, body) => {
     }
   }
   const markDelivered = !["CONSEGNATO", "RITIRATO"].includes(record.estado);
+  if (markDelivered) assertRetiroConfirmado(actor, record.compactadoId ? await findGroupMembers(record.compactadoId) : [record], record.id);
   const updated = await updateRecordById(id, {
     ...(markDelivered ? { estado: "CONSEGNATO" } : {}),
     tiempoEspera: body.esperaMin / 60,
