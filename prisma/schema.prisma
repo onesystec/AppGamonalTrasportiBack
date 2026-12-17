@@ -591,6 +591,8 @@ model Record {
 
   fechaServicio DateTime
   eta           DateTime
+  // La oficina lo creo sin ETA: "eta" tiene el final del dia solo para ordenar; no se muestra ni cuenta como atraso.
+  etaPendiente  Boolean  @default(false)
   // Cuando sale realmente el vehiculo a hacer el servicio (lo carga la oficina). Junto con
   // eta y la duracion de la ruta permite saber que servicio estaba haciendo un vehiculo en un
   // momento dado (ver mancatoMatching.service.js). Null en los servicios historicos.

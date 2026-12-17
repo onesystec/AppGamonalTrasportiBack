@@ -23,7 +23,7 @@ import {
 import { findUserById, findUserLocationById } from "../models/user.model.js";
 import { createFileForRecord, purgeFilesForRecord } from "./recordFile.service.js";
 import { rematchAssignmentsForVehicle } from "./assignmentRematch.service.js";
-import { getSinAsignar } from "./sinAsignar.service.js";
+import { getSinAsignar, getSinCliente } from "./sinAsignar.service.js";
 import { declararVehiculo } from "./cronologiaVehicular.service.js";
 import { anotarVehiculo, EVENTOS_VEHICULO, registrarEntrega, vehiculoActualDe } from "./vehiculoHistorial.service.js";
 import { computeRecorridoSafe } from "./recorridoReal.service.js";
@@ -212,6 +212,8 @@ const salidaColumns = (salida) => ({
 // una parada no geocodifica, geocodeStops la aproxima al centro de esa ciudad en vez
 // de fallar el registro entero (ver geocoding.service.js).
 const buildStopsPipeline = async (direcciones, fallbackCiudad, salida = defaultSalidaFor(), alreadyGeocoded = null, pasos = []) => {
+  // Servicio sin destino todavia: no hay ruta que calcular.
+  if (direcciones.length === 0) return { stopsCreate: [], destinazione: "", rutaDistanciaKm: null, rutaDuracionMin: null, rutaGeometria: null, rutaCalculadaAt: null };
   const stopsGeocoded = alreadyGeocoded ?? (await geocodeStops(direcciones, fallbackCiudad));
   const ruta = await calculateRoute(routePoints(salida, stopsGeocoded, pasos));
 
@@ -403,6 +405,10 @@ const computeKmDiff = (record) =>
     ? Math.round((record.kilometrosReales - kmFacturables(record)) * 10) / 10
     : null;
 
+const etaVisible = (record) => (record.etaPendiente ? null : record.eta);
+// Relleno de un servicio sin ETA: el final de su dia (hora de Roma), solo para ordenarlo.
+const finDelDia = (fecha) => romeLocalToDate(romeDay(fecha), "23:59");
+
 const toFacturacion = (record, totalKm) => {
   const esperado = Math.round(totalKm * 100) / 100;
   const recibido = record.pagoRecibido ?? null;
@@ -424,7 +430,8 @@ const toFullResponse = (record) => {
     client: record.client,
     origenApp: record.solicitud?.collegamento?.remotoNome ?? null,
     fechaServicio: record.fechaServicio,
-    eta: record.eta,
+    eta: etaVisible(record),
+    etaPendiente: Boolean(record.etaPendiente),
     fechaRetiro: record.fechaRetiro,
     pasaPorBrennero: Boolean(record.pasaPorBrennero),
     pasaPorFrejus: Boolean(record.pasaPorFrejus),
@@ -530,7 +537,8 @@ const toResumenResponse = (record) => {
     vehicle: record.vehicle,
     client: record.client,
     fechaServicio: record.fechaServicio,
-    eta: record.eta,
+    eta: etaVisible(record),
+    etaPendiente: Boolean(record.etaPendiente),
     codigo: record.codigo,
     destinazione: record.destinazione,
     spedizzione: record.spedizzione,
@@ -569,7 +577,8 @@ const toChoferResponse = (record) => ({
   client: record.client,
   origenApp: record.solicitud?.collegamento?.remotoNome ?? null,
   fechaServicio: record.fechaServicio,
-  eta: record.eta,
+  eta: etaVisible(record),
+  etaPendiente: Boolean(record.etaPendiente),
   fechaRetiro: record.fechaRetiro,
   retiroPaqueteAt: record.retiroPaqueteAt ?? null,
   retiroConfirmadoAt: record.retiroConfirmadoAt ?? null,
@@ -635,6 +644,13 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
   }
 
   // La oficina solo elige el chofer: sin vehiculo, el servicio nace sin matricula y la recibe cuando el chofer lo acepta.
+  // Nada es obligatorio al crear: lo que falte queda con una ficha de relleno o vacio y se marca en Registros.
+  const sinChofer = !data.driverId;
+  if (sinChofer) data = { ...data, driverId: (await getSinAsignar()).driverId };
+  if (!data.clientId) data = { ...data, clientId: await getSinCliente() };
+  if (!data.codigo) data = { ...data, codigo: `${data.spedizzione ?? "EXTRA_PIAZZA"}-${Date.now()}` };
+  data = { ...data, descripcion: data.descripcion ?? "", stops: data.stops ?? [] };
+
   const sinMatricula = !data.vehicleId;
   if (sinMatricula) data = { ...data, vehicleId: (await getSinAsignar()).vehicleId };
 
@@ -643,7 +659,11 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
   rest.aortic = rest.aortic ?? esAortic(rest.descripcion);
   // El dia del servicio es el de la salida (Fecha retiro) o, sin ella, el de la ETA: ya no se carga aparte.
   // (El historico importado conserva la fecha que trae.)
-  if (!skipActiveCheck) rest.fechaServicio = rest.fechaRetiro ?? rest.fechaServicio ?? rest.eta;
+  if (!skipActiveCheck) rest.fechaServicio = rest.fechaRetiro ?? rest.fechaServicio ?? rest.eta ?? new Date();
+  if (!rest.eta) {
+    rest.eta = finDelDia(rest.fechaServicio);
+    rest.etaPendiente = true;
+  }
   // Precio por km automatico (tarifa de DHL/AB Service, o la de la categoria del vehiculo en Extras Piazza) si la
   // oficina no escribio uno. Queda grabado en el servicio: cambiar la tarifa despues no toca los ya creados.
   // Lo que no depende una cosa de la otra se hace al mismo tiempo: chequeo del chofer, tarifa, punto de salida y paradas
@@ -655,7 +675,7 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
     if (precio != null) rest.precioKm = precio;
   };
   const [driver, , salida, geocoded] = await Promise.all([
-    skipActiveCheck || skipDriverCheck ? null : assertDriverActivo(data.driverId),
+    skipActiveCheck || skipDriverCheck || sinChofer ? null : assertDriverActivo(data.driverId),
     autoPrice(),
     resolveSalida(salidaInput),
     geocodeStops(direcciones, data.ciudad),
@@ -1074,14 +1094,13 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
   }
 
   if (isPrivileged(actor)) {
-    if (payload.driverId) {
+    // Solo al cambiar de chofer: un servicio "Sin asignar" se tiene que poder completar sin elegir chofer todavia.
+    if (payload.driverId && payload.driverId !== record.driverId) {
       const driver = await assertDriverActivo(payload.driverId);
-      if (payload.driverId !== record.driverId) {
-        payload = { ...payload, retiroConfirmadoAt: null, aceptadoChoferAt: null, aceptacionChofer: OPEN_STATES.includes(payload.estado ?? record.estado) ? estadoAceptacionInicial(driver) : null };
-        // Todavia no salio: la matricula del chofer anterior no se le pasa al nuevo.
-        if (record.estado === "IN_SOSPESO" && (!payload.vehicleId || payload.vehicleId === record.vehicleId)) {
-          payload = { ...payload, vehicleId: (await getSinAsignar()).vehicleId, vehiculoFinalId: null };
-        }
+      payload = { ...payload, retiroConfirmadoAt: null, aceptadoChoferAt: null, aceptacionChofer: OPEN_STATES.includes(payload.estado ?? record.estado) ? estadoAceptacionInicial(driver) : null };
+      // Todavia no salio: la matricula del chofer anterior no se le pasa al nuevo.
+      if (record.estado === "IN_SOSPESO" && (!payload.vehicleId || payload.vehicleId === record.vehicleId)) {
+        payload = { ...payload, vehicleId: (await getSinAsignar()).vehicleId, vehiculoFinalId: null };
       }
     }
 
@@ -1163,6 +1182,9 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
     );
     traspasoTocado = true;
   }
+
+  if (isPrivileged(actor) && payload.eta) payload = { ...payload, etaPendiente: false };
+  else if (isPrivileged(actor) && record.etaPendiente && payload.fechaRetiro) payload = { ...payload, eta: finDelDia(payload.fechaRetiro) };
 
   // El dia del servicio sigue a la salida (Fecha retiro) o, sin ella, a la ETA. No se edita aparte.
   if (isPrivileged(actor) && ("fechaRetiro" in payload || "eta" in payload || "fechaServicio" in payload)) {

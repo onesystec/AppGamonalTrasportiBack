@@ -1,3 +1,4 @@
+import { SIN_CLIENTE_NOMBRE as SIN_CLIENTE } from "../constants/sinAsignar.js";
 import { prisma } from "../config/prisma.js";
 import { SOLICITUD_SERVICIOS } from "../constants/solicitudes.js";
 import { createRecord } from "./record.service.js";
@@ -26,7 +27,6 @@ const normalizar = (valor) =>
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
 
-const SIN_CLIENTE = "Por completar";
 
 // Codigo interno unico "TIPO-<milisegundos>" (el formato que reconoce codigoDhl.service.js para reemplazarlo por el Shipment en DHL). Siempre creciente: dos
 // servicios en el mismo milisegundo no repiten codigo.

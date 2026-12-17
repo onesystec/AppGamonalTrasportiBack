@@ -39,7 +39,7 @@ export const findActiveForSeguimiento = ({ estados, gte, lte, areaWhere }) =>
 // Servicios asignados que todavia no salieron (IN_SOSPESO): no tienen GPS ni ETA en vivo, solo se listan.
 export const findProgramadosForSeguimiento = ({ gte, lte, areaWhere }) =>
   prisma.record.findMany({
-    where: { estado: "IN_SOSPESO", eta: { gte, lte }, ...(areaWhere ?? {}) },
+    where: { estado: "IN_SOSPESO", etaPendiente: false, eta: { gte, lte }, ...(areaWhere ?? {}) },
     select: SELECT,
     orderBy: { eta: "asc" },
   });

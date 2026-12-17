@@ -53,7 +53,7 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
     where: {
       AND: [
         { OR: alcance },
-        { estado: { in: ["IN_SOSPESO", "RITIRATO", "IN_CONSEGNA"] }, llegadaGpsAt: null, eta: { lt: new Date(now - retrasoAvisoMin * MIN_MS), gte: new Date(now - CLIENTE_RETRASO_MAX_MIN * MIN_MS) } },
+        { estado: { in: ["IN_SOSPESO", "RITIRATO", "IN_CONSEGNA"] }, llegadaGpsAt: null, etaPendiente: false, eta: { lt: new Date(now - retrasoAvisoMin * MIN_MS), gte: new Date(now - CLIENTE_RETRASO_MAX_MIN * MIN_MS) } },
       ],
     },
     select: { id: true, codigo: true, eta: true, clientId: true, spedizzione: true, extrasPiazzaZona: true, vehicle: { select: { targa: true } } },

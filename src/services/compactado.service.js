@@ -35,7 +35,7 @@ export const listCompactableForActor = async (actor) => {
     destinazione: r.destinazione,
     ciudad: r.ciudad,
     estado: r.estado,
-    eta: r.eta,
+    eta: r.etaPendiente ? null : r.eta,
     fechaServicio: r.fechaServicio,
     createdAt: r.createdAt,
     cliente: r.client?.nombre ?? null,

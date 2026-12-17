@@ -8,7 +8,7 @@ export const toServicio = (m, plan = 0) => ({
   orden: m.compactadoOrden,
   codigo: m.codigo,
   destinazione: m.destinazione,
-  eta: m.eta,
+  eta: m.etaPendiente ? null : m.eta,
   estado: m.estado,
   // Km planificados y km reales (repartidos) de este servicio dentro del viaje.
   kmPlan: round1(plan),

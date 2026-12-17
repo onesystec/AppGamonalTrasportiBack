@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { prisma } from "../config/prisma.js";
-import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_NOMBRE, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
+import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_NOMBRE, SIN_ASIGNAR_TARGA, SIN_CLIENTE_NOMBRE } from "../constants/sinAsignar.js";
 import { hashPassword } from "../utils/password.js";
 
 // Chofer y vehiculo "Sin asignar": un servicio no puede existir sin chofer ni vehiculo, asi que los servicios que entran directo desde el portal del
@@ -36,4 +36,12 @@ export const getSinAsignar = async () => {
     }));
   cache = { driverId: driver.id, vehicleId: vehicle.id };
   return cache;
+};
+
+// Id de la ficha "Por completar" (se crea la primera vez que hace falta).
+export const getSinCliente = async () => {
+  const cliente =
+    (await prisma.client.findFirst({ where: { nombre: SIN_CLIENTE_NOMBRE }, select: { id: true } })) ??
+    (await prisma.client.create({ data: { nombre: SIN_CLIENTE_NOMBRE }, select: { id: true } }));
+  return cliente.id;
 };

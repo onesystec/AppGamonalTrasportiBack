@@ -169,7 +169,7 @@ export const getSeguimientoCliente = async (user) => {
   const now = Date.now();
   const programados = await prisma.record.findMany({
     where: {
-      AND: [clienteScopeWhere(user), { estado: "IN_SOSPESO", eta: { gte: new Date(now - 3 * 60 * 60 * 1000), lte: new Date(now + DAY_MS) } }],
+      AND: [clienteScopeWhere(user), { estado: "IN_SOSPESO", etaPendiente: false, eta: { gte: new Date(now - 3 * 60 * 60 * 1000), lte: new Date(now + DAY_MS) } }],
     },
     select: {
       id: true,
@@ -213,6 +213,7 @@ export const listServiciosCliente = async (user, { month } = {}) => {
       estado: true,
       fechaServicio: true,
       eta: true,
+      etaPendiente: true,
       llegadaGpsAt: true,
       destinazione: true,
       aplicativo: true,
@@ -256,9 +257,9 @@ export const listServiciosCliente = async (user, { month } = {}) => {
         spedizzione: r.spedizzione ?? null,
         zona: r.extrasPiazzaZona ?? null,
         destino: r.stops.at(-1)?.direccion ?? r.destinazione,
-        etaPlan: r.eta.toISOString(),
+        etaPlan: r.etaPendiente ? null : r.eta.toISOString(),
         llegoAt: r.llegadaGpsAt ? r.llegadaGpsAt.toISOString() : null,
-        puntualidadMin: r.llegadaGpsAt ? Math.round((r.llegadaGpsAt.getTime() - r.eta.getTime()) / 60000) : null,
+        puntualidadMin: r.llegadaGpsAt && !r.etaPendiente ? Math.round((r.llegadaGpsAt.getTime() - r.eta.getTime()) / 60000) : null,
         fotos: verFotos ? r.files.length : 0,
         // La bolla es la foto del retiro; la foto de entrega, la de la consegna.
         fotosRetiro: verFotos ? r.files.filter((f) => f.tipoArchivo === "BOLLA").length : 0,

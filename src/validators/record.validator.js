@@ -104,20 +104,22 @@ const pedidoFields = {
   tipoPedido: z.preprocess(emptyToNullValue, z.enum(["ASAP", "SCHEDULED"], { errorMap: () => ({ message: "Tipo invalido (ASAP o SCHEDULED)" }) }).nullable().optional()),
 };
 
+// Para que la oficina cargue rapido, nada es obligatorio: lo que falte se marca en Registros y se completa despues.
 export const createRecordSchema = z.object({
-  driverId: z.string().uuid("driverId invalido"),
+  // Sin chofer queda "Sin asignar" y sin cliente, "Por completar" (ver createRecord).
+  driverId: z.string().uuid("driverId invalido").optional(),
   // Opcional: la matricula la pone la app cuando el chofer acepta.
   vehicleId: z.string().uuid("vehicleId invalido").optional(),
-  clientId: z.string().uuid("clientId invalido"),
+  clientId: z.string().uuid("clientId invalido").optional(),
   // Ya no se carga: el dia del servicio es el de la salida (Fecha retiro) o, si no hay, el de la ETA. Se acepta (y se
   // usa si no hay hora de salida) por los servicios que entran por Telegram.
   fechaServicio: z.preprocess(romeWallClock, z.coerce.date({ errorMap: () => ({ message: "fechaServicio invalida" }) }).optional()),
-  eta: z.preprocess(romeWallClock, z.coerce.date({ errorMap: () => ({ message: "eta invalida" }) })),
+  eta: z.preprocess((v) => (v === "" ? undefined : romeWallClock(v)), z.coerce.date({ errorMap: () => ({ message: "eta invalida" }) }).optional()),
   fechaRetiro,
   retiroPaqueteAt: fechaRetiro,
-  descripcion: z.string().trim().min(1, "La descripcion es obligatoria"),
+  descripcion: z.string().trim().default(""),
   aortic: z.boolean().optional(),
-  codigo: z.string().trim().min(1, "El codigo es obligatorio"),
+  codigo: z.string().trim().optional(),
   ciudad: z.string().trim().optional(),
   // Pais de la entrega (codigo ISO de 2 letras); vacio = Italia.
   pais: z.preprocess((v) => (v === "" ? null : v), z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Pais invalido").nullable().optional()),
@@ -130,7 +132,7 @@ export const createRecordSchema = z.object({
   ...pedidoFields,
   // Solicitud de un usuario cliente (Piazza) que este servicio completa: al crearlo, la solicitud queda aceptada y enlazada.
   solicitudId: z.string().uuid("solicitudId invalido").optional(),
-  stops: stopsField,
+  stops: z.array(stopField).max(10, "Maximo 10 paradas").default([]),
   salida: salidaField.optional(),
   // "¿Pasa por Brennero?" / "¿Pasa por Frejus?": la ruta lleva ese punto de paso.
   pasaPorBrennero: z.boolean().optional(),

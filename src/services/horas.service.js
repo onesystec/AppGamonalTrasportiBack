@@ -565,7 +565,7 @@ export const listHoursForReviewForActor = async (actor, { estado }) => {
       targa: record.vehicle?.targa ?? null,
       fechaServicio: record.fechaServicio,
       fechaRetiro: record.fechaRetiro,
-      eta: record.eta,
+      eta: record.etaPendiente ? null : record.eta,
       kilometros: record.kilometros,
       kilometrosReales: record.kilometrosReales,
       rutaDistanciaKm: record.rutaDistanciaKm,
