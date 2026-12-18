@@ -24,6 +24,7 @@ import {
   updateDeclaracionesForActor,
   updateRecordForActor,
 } from "../services/record.service.js";
+import { aprobarCierreForActor, rechazarCierreForActor, solicitarCierreForActor } from "../services/cierreChofer.service.js";
 import { getCircuitMapData } from "../services/rutaEstimada.service.js";
 import { exportFullRecordsForActor } from "../services/recordExport.service.js";
 import {
@@ -305,6 +306,20 @@ export const vehiculosAsignacion = asyncHandler(async (req, res) => {
 export const confirmarVehiculoAsignacion = asyncHandler(async (req, res) => {
   const record = await updateRecordForActor(req.user, req.params.id, req.body, { confirmarVehiculo: true });
   res.json({ success: true, data: { record } });
+});
+
+// Reprogramar/anular pedido por el chofer y aprobado por el supervisor.
+export const solicitarCierre = asyncHandler(async (req, res) => {
+  const record = await solicitarCierreForActor(req.user, req.params.id, req.body, req.file);
+  res.status(200).json({ success: true, data: { record } });
+});
+export const aprobarCierre = asyncHandler(async (req, res) => {
+  const record = await aprobarCierreForActor(req.user, req.params.id);
+  res.status(200).json({ success: true, data: { record } });
+});
+export const rechazarCierre = asyncHandler(async (req, res) => {
+  const record = await rechazarCierreForActor(req.user, req.params.id);
+  res.status(200).json({ success: true, data: { record } });
 });
 
 // Retiro del paquete con la foto de la bolla (chofer).

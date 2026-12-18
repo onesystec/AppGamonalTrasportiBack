@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { primeraParada, recojoDeclarado, sinEspera, SALIDA_ESPERA_MILANO, SALIDA_DHL_ROMA } from "../src/constants/salidaPorDefecto.js";
+import { primeraParada, puntoFijoDeZona, recojoDeclarado, sinEspera, SALIDA_ESPERA_MILANO, SALIDA_DHL_ROMA } from "../src/constants/salidaPorDefecto.js";
 
 test("el cambio vale desde el 1 de diciembre (hora de Roma); lo anterior no se mueve", () => {
   assert.equal(sinEspera("2026-11-30T12:00:00Z"), false);
@@ -29,4 +29,27 @@ test("Extras Piazza: la salida escrita manda y, sin ella, la primera parada", ()
   const stops = [{ orden: 1, direccion: "B", lat: 2, lng: 2 }, { orden: 0, direccion: "A", lat: 1, lng: 1 }, { orden: 2, direccion: "sin ubicar", lat: null, lng: null }];
   assert.equal(primeraParada(stops).direccion, "A");
   assert.equal(primeraParada([]), null);
+});
+
+test("la base del circuito es el punto fijo de la zona: Milano en Via Walter Tobagi y Roma en Via Gaspare D'Urso", () => {
+  assert.match(puntoFijoDeZona({ spedizzione: "DHL", extrasPiazzaZona: "MILANO" }).direccion, /Walter Tobagi/);
+  assert.match(puntoFijoDeZona({ spedizzione: "AB_SERVICE", extrasPiazzaZona: "MILANO" }).direccion, /Walter Tobagi/);
+  assert.match(puntoFijoDeZona({ spedizzione: "EXTRA_PIAZZA" }).direccion, /Walter Tobagi/);
+  assert.equal(puntoFijoDeZona({ spedizzione: "DHL", extrasPiazzaZona: "ROMA" }).direccion, SALIDA_DHL_ROMA.direccion);
+  assert.equal(puntoFijoDeZona({ spedizzione: "EXTRA_PIAZZA", extrasPiazzaZona: "ROMA" }).direccion, SALIDA_DHL_ROMA.direccion);
+});
+
+test("AB Service retira en su punto, que es distinto de la base fija de Milano (entra como parada intermedia)", () => {
+  const retiro = recojoDeclarado({ spedizzione: "AB_SERVICE", extrasPiazzaZona: "MILANO" });
+  const base = puntoFijoDeZona({ spedizzione: "AB_SERVICE", extrasPiazzaZona: "MILANO" });
+  assert.notEqual(retiro.direccion, base.direccion);
+});
+
+import { cuentaComoHecho, soloEntregado } from "../src/config/payRates.js";
+
+test("desde el 18/12/2026 solo lo entregado cuenta como hecho; lo anterior queda como estaba", () => {
+  assert.equal(soloEntregado("2026-12-18T09:00:00Z"), true);
+  assert.equal(cuentaComoHecho({ estado: "RITIRATO", fechaServicio: "2026-12-18T09:00:00Z" }), false);
+  assert.equal(cuentaComoHecho({ estado: "CONSEGNATO", fechaServicio: "2026-12-18T09:00:00Z" }), true);
+  assert.equal(cuentaComoHecho({ estado: "RITIRATO", fechaServicio: "2026-12-10T09:00:00Z" }), true);
 });

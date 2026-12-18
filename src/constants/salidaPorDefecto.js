@@ -46,3 +46,7 @@ export const primeraParada = (stops) => {
   const s = [...(stops ?? [])].filter((x) => x.lat != null && x.lng != null).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))[0];
   return s ? { direccion: s.direccion, lat: s.lat, lng: s.lng } : null;
 };
+
+// Punto fijo de la zona (el pactado con el cliente): todo servicio de Milano sale de Via Walter Tobagi y todo servicio de Roma del deposito de Via Gaspare D'Urso,
+// y el circuito de km vuelve siempre ahi. El punto de retiro (el magazzino) es una parada intermedia del recorrido, no su base.
+export const puntoFijoDeZona = (record) => (record?.extrasPiazzaZona === "ROMA" ? SALIDA_DHL_ROMA : DEPOT_ORIGIN);

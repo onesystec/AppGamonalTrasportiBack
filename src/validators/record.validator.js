@@ -286,6 +286,15 @@ export const anularSchema = z.object({
 });
 
 // Km a pagar al chofer fijados por la oficina (null = volver al calculo normal). Ver kmPago.service.js.
+// Pedido del chofer de reprogramar/anular (llega como multipart: los numeros vienen como texto). Ver cierreChofer.service.js.
+export const solicitarCierreSchema = z.object({
+  tipo: z.enum(["REPROGRAMADO", "ANULADO"]),
+  kmHechos: z.coerce.number({ invalid_type_error: "Indica los km recorridos" }).min(0, "No puede ser negativo").max(5000, "Maximo 5000 km"),
+  horasEspera: z.coerce.number().min(0).max(48).optional(),
+  nuevaEta: z.preprocess((v) => (v === "" || v == null ? undefined : romeWallClock(v)), z.coerce.date().optional()),
+  nota: z.string().trim().max(300).nullable().optional(),
+});
+
 export const kmPagoSchema = z.object({
   km: z.coerce.number({ invalid_type_error: "Indica los km a pagar" }).positive("Tienen que ser mayores a 0").max(10000, "Maximo 10000 km").nullable().optional(),
   nota: z.string().trim().max(300).nullable().optional(),

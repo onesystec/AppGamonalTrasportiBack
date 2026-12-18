@@ -26,6 +26,9 @@ import {
   reprogramar,
   anular,
   confirmarRetiro,
+  solicitarCierre,
+  aprobarCierre,
+  rechazarCierre,
   fijarKmPago,
   sinSustentar,
   listCompactables,
@@ -57,6 +60,7 @@ import {
   reprogramarSchema,
   anularSchema,
   kmPagoSchema,
+  solicitarCierreSchema,
   updateRecordSchema,
   yearMonthDayParamSchema,
   yearMonthParamSchema,
@@ -181,6 +185,9 @@ router.post(
   validate(createRecordFileSchema),
   createFile
 );
+router.post("/:id/cierre-solicitud", authorize("CHOFER"), validate(idParamSchema, "params"), upload.single("archivo"), validate(solicitarCierreSchema), solicitarCierre);
+router.post("/:id/cierre-solicitud/aprobar", authorize("OWNER", "ADMIN"), validate(idParamSchema, "params"), aprobarCierre);
+router.post("/:id/cierre-solicitud/rechazar", authorize("OWNER", "ADMIN"), validate(idParamSchema, "params"), rechazarCierre);
 router.post("/:id/retiro", authorize("CHOFER"), validate(idParamSchema, "params"), upload.single("archivo"), confirmarRetiro);
 router.post("/:id/files/:fileId/reinvia-bolla", validate(bollaReenvioParamSchema, "params"), reinviaBolla);
 router.get("/:id/files", validate(idParamSchema, "params"), listFiles);

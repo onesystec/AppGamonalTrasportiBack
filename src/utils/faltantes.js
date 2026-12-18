@@ -5,6 +5,7 @@ import {
   FALTANTES_ESTADOS,
   LITROS_MINIMOS_PARA_EXIGIR_COMBUSTIBLE,
 } from "../config/faltantes.js";
+import { cuentaComoHecho } from "../config/payRates.js";
 import { romeDay } from "./romeTime.js";
 
 export { romeDay };
@@ -15,7 +16,7 @@ export const serviceKm = (record) => kmRecorrido(record);
 
 // El servicio se evalua solo cuando ya termino y es de la fecha de corte en adelante.
 export const isEvaluable = (record) =>
-  FALTANTES_ESTADOS.includes(record.estado) && romeDay(record.fechaServicio) >= FALTANTES_DESDE;
+  cuentaComoHecho(record) && romeDay(record.fechaServicio) >= FALTANTES_DESDE;
 
 // Litros estimados para los km del servicio (rango minimo-maximo y medio) segun la categoria del vehiculo.
 export const estimateLiters = (record) => {

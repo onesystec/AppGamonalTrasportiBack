@@ -91,3 +91,15 @@ export const tariffForDisplay = (month) => {
 // Solo se paga lo que ya se hizo: entregado o retirado. Anulado, en espera o en curso no generan pago todavia. Un
 // servicio reprogramado por la oficina (con reprogramadoAt) o anulado con km (anuladoAt) tambien se paga: por los km y las horas que hizo el chofer.
 export const PAYABLE_STATUSES = ["CONSEGNATO", "RITIRATO"];
+
+// Desde esta fecha (dia de Roma del servicio) solo cuenta como hecho lo ENTREGADO: "Retirado" es que el chofer ya tiene el paquete y sigue en la calle.
+// Lo anterior se deja como estaba (Retirado ya se habia contado como hecho).
+export const SOLO_ENTREGADO_DESDE = "2026-12-18";
+const diaRoma = (fecha) => new Date(fecha ?? Date.now()).toLocaleDateString("en-CA", { timeZone: "Europe/Rome" });
+export const soloEntregado = (fechaServicio) => diaRoma(fechaServicio) >= SOLO_ENTREGADO_DESDE;
+// Lo mismo para consultas a la base: entregado, o retirado de antes del cambio.
+export const hechoWhere = () => ({
+  OR: [{ estado: "CONSEGNATO" }, { estado: "RITIRATO", fechaServicio: { lt: new Date("2026-12-18T00:00:00+01:00") } }],
+});
+export const cuentaComoHecho = (record) =>
+  record.estado === "CONSEGNATO" || (record.estado === "RITIRATO" && !soloEntregado(record.fechaServicio));

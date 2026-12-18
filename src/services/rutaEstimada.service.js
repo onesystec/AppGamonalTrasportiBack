@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { pasosDe } from "../constants/brennero.js";
-import { defaultSalidaFor, primeraParada, recojoDeclarado, sinEspera } from "../constants/salidaPorDefecto.js";
+import { defaultSalidaFor, primeraParada, puntoFijoDeZona, recojoDeclarado, sinEspera } from "../constants/salidaPorDefecto.js";
 import { WORK_PLACES } from "../constants/workPlaces.js";
 import { env } from "../config/env.js";
 import { getConfig, setConfig } from "../models/permiso.model.js";
@@ -117,9 +117,14 @@ const unitOf = async (record) => {
 
 // Desde SIN_ESPERA_DESDE la "base" del circuito es el punto de recojo: se sale de ahi y se vuelve ahi. Antes, el lugar de espera.
 const baseDeRecojo = (punto) => ({ nombre: "Punto de recojo", direccion: punto.direccion ?? "Punto de recojo", lat: punto.lat, lng: punto.lng, fuente: "recojo" });
+// Base del circuito de un servicio normal (desde SIN_ESPERA_DESDE): el punto fijo de su zona; el retiro entra como parada intermedia (ver circuitPoints).
+const baseDeZona = (record) => {
+  const p = puntoFijoDeZona(record);
+  return { nombre: "Punto de salida de la zona", direccion: p.direccion, lat: p.lat, lng: p.lng, fuente: "zona" };
+};
 const retiroDe = (record) => (sinEspera(record.fechaServicio) ? recojoDeclarado(record) : pickupOf(record));
 const baseDe = async (record) =>
-  sinEspera(record.fechaServicio) ? baseDeRecojo(recojoDeclarado(record) ?? primeraParada(record.stops) ?? pickupOf(record)) : resolveReturn(record);
+  sinEspera(record.fechaServicio) ? baseDeZona(record) : resolveReturn(record);
 
 const placedStops = (record) =>
   (record.stops ?? []).filter((s) => s.lat != null && s.lng != null).sort((a, b) => a.orden - b.orden);
