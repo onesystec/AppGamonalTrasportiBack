@@ -1,5 +1,6 @@
 import { DEPOT_ORIGIN } from "./depot.js";
 import { WORK_PLACES } from "./workPlaces.js";
+import { romeDay } from "../utils/romeTime.js";
 
 // De donde sale (retira) un servicio cuando la oficina no escribio una "Salida": el circuito de todo servicio es lugar de
 // espera -> retiro -> paradas -> lugar de espera, y el retiro depende del tipo de servicio.
@@ -23,4 +24,25 @@ export const defaultSalidaFor = ({ spedizzione, extrasPiazzaZona } = {}) => {
   if (extrasPiazzaZona === "ROMA" && ["DHL", "AB_SERVICE"].includes(spedizzione)) return SALIDA_DHL_ROMA;
   if (spedizzione === "AB_SERVICE") return SALIDA_AB_SERVICE;
   return DEPOT_ORIGIN;
+};
+
+// Desde este dia (fecha del servicio, hora de Roma) el recorrido ya no tiene lugar de espera: empieza en el punto de recojo y vuelve a el.
+// Lo anterior se sigue calculando como siempre, para que los meses ya pagados no se muevan.
+export const SIN_ESPERA_DESDE = "2026-12-01";
+export const sinEspera = (fecha) => romeDay(new Date(fecha ?? Date.now())) >= SIN_ESPERA_DESDE;
+
+// El punto de recojo declarado: la salida del servicio o, sin ella, el deposito de su tipo. null si no hay ninguno (Extras Piazza sin salida,
+// o una salida que es un lugar de espera): entonces se recoge en la primera parada. Se reconoce por el nombre y no por las coordenadas,
+// porque el lugar de espera de Roma esta pegado al deposito de DHL Roma.
+export const recojoDeclarado = (record) => {
+  const salida =
+    record.salidaLat != null && record.salidaLng != null
+      ? { direccion: record.salidaDireccion ?? "Salida", lat: record.salidaLat, lng: record.salidaLng }
+      : defaultSalidaFor(record);
+  return /^lugar de espera/i.test(salida.direccion) ? null : { direccion: salida.direccion, lat: salida.lat, lng: salida.lng };
+};
+
+export const primeraParada = (stops) => {
+  const s = [...(stops ?? [])].filter((x) => x.lat != null && x.lng != null).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))[0];
+  return s ? { direccion: s.direccion, lat: s.lat, lng: s.lng } : null;
 };

@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { pasosDe } from "../constants/brennero.js";
-import { defaultSalidaFor } from "../constants/salidaPorDefecto.js";
+import { defaultSalidaFor, primeraParada, recojoDeclarado, sinEspera } from "../constants/salidaPorDefecto.js";
 import { WORK_PLACES } from "../constants/workPlaces.js";
 import { env } from "../config/env.js";
 import { getConfig, setConfig } from "../models/permiso.model.js";
@@ -115,6 +115,12 @@ const unitOf = async (record) => {
   return members.filter(Boolean);
 };
 
+// Desde SIN_ESPERA_DESDE la "base" del circuito es el punto de recojo: se sale de ahi y se vuelve ahi. Antes, el lugar de espera.
+const baseDeRecojo = (punto) => ({ nombre: "Punto de recojo", direccion: punto.direccion ?? "Punto de recojo", lat: punto.lat, lng: punto.lng, fuente: "recojo" });
+const retiroDe = (record) => (sinEspera(record.fechaServicio) ? recojoDeclarado(record) : pickupOf(record));
+const baseDe = async (record) =>
+  sinEspera(record.fechaServicio) ? baseDeRecojo(recojoDeclarado(record) ?? primeraParada(record.stops) ?? pickupOf(record)) : resolveReturn(record);
+
 const placedStops = (record) =>
   (record.stops ?? []).filter((s) => s.lat != null && s.lng != null).sort((a, b) => a.orden - b.orden);
 
@@ -122,12 +128,12 @@ const placedStops = (record) =>
 // paradas de todos los servicios en orden. null si alguna parada no esta ubicada en el mapa.
 const circuitPoints = async (members) => {
   if (members.some((m) => (m.stops ?? []).length === 0 || placedStops(m).length !== m.stops.length)) return null;
-  const base = await resolveReturn(members[0]);
+  const base = await baseDe(members[0]);
   const retiros = [];
   for (const m of members) {
-    const pickup = pickupOf(m);
-    // Si el retiro es el propio lugar de espera (Extras Piazza Milano) no hay tramo hasta ahi: va directo a la primera parada.
-    if (distanceMeters(base, pickup) <= CIRCUIT_SAME_PLACE_M) continue;
+    const pickup = retiroDe(m);
+    // Sin retiro propio, o si es la misma base, no hay tramo hasta ahi: va directo a la primera parada.
+    if (!pickup || distanceMeters(base, pickup) <= CIRCUIT_SAME_PLACE_M) continue;
     if (!retiros.some((r) => distanceMeters(r, pickup) <= CIRCUIT_SAME_PLACE_M)) retiros.push(pickup);
   }
   const paradas = members.flatMap(placedStops);
@@ -163,11 +169,15 @@ export const traspasoPoints = async (record) => {
   } catch {
     return null;
   }
+  const nuevo = sinEspera(record.fechaServicio);
   if (entrega) {
+    if (nuevo) return { base: baseDeRecojo(recojoDeclarado(record) ?? primeraParada(record.stops) ?? pickupOf(record)), retiros: [], paradas: [lugar], pasos: [] };
     const pickup = pickupOf(record);
     return { base, retiros: distanceMeters(base, pickup) > CIRCUIT_SAME_PLACE_M ? [pickup] : [], paradas: [lugar], pasos: [] };
   }
   if ((record.stops ?? []).length === 0 || placedStops(record).length !== record.stops.length) return null;
+  // Quien recibe el paquete lo recoge en el lugar del traspaso.
+  if (nuevo) return { base: baseDeRecojo(lugar), retiros: [], paradas: placedStops(record), pasos: [] };
   return { base, retiros: distanceMeters(base, lugar) > CIRCUIT_SAME_PLACE_M ? [lugar] : [], paradas: placedStops(record), pasos: [] };
 };
 
@@ -178,7 +188,7 @@ export const traspasoPoints = async (record) => {
 export const esViajeConRecibido = (members) => members.some((m) => m.servicioOrigenId) && members.some((m) => m.estado === "ANNULLATO");
 
 const viajeConRecibidoPoints = async (members) => {
-  const base = await resolveReturn(members[0]);
+  const base = await baseDe(members[0]);
   const retiros = [];
   const paradas = [];
   // Cada servicio recibido: donde se paso el paquete (dato de la continuacion), ya ubicado en el mapa.
@@ -203,8 +213,8 @@ const viajeConRecibidoPoints = async (members) => {
       paradas.push(lugares.get(m.id), ...placedStops(m));
       continue;
     }
-    const pickup = pickupOf(m);
-    if (distanceMeters(base, pickup) > CIRCUIT_SAME_PLACE_M && !retiros.some((r) => distanceMeters(r, pickup) <= CIRCUIT_SAME_PLACE_M)) retiros.push(pickup);
+    const pickup = retiroDe(m);
+    if (pickup && distanceMeters(base, pickup) > CIRCUIT_SAME_PLACE_M && !retiros.some((r) => distanceMeters(r, pickup) <= CIRCUIT_SAME_PLACE_M)) retiros.push(pickup);
     // Un anulado no entrego: sus paradas no se recorrieron.
     if (m.estado !== "ANNULLATO") paradas.push(...placedStops(m));
   }

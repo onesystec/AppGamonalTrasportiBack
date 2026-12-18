@@ -45,7 +45,7 @@ import { calculateRoute } from "./routing.service.js";
 import { LOCATION_FRESH_MINUTES } from "./user.service.js";
 import { getFreshVehiclePositionByTarga } from "./velocityFleet.service.js";
 import { env } from "../config/env.js";
-import { defaultSalidaFor } from "../constants/salidaPorDefecto.js";
+import { defaultSalidaFor, primeraParada, recojoDeclarado, sinEspera } from "../constants/salidaPorDefecto.js";
 import { pasosDe, routePoints } from "../constants/brennero.js";
 import { toRomeParts } from "../constants/appsheetMaps.js";
 import { OPEN_STATES, setGroupOpenEstado } from "../models/compactado.model.js";
@@ -186,11 +186,20 @@ const RELEVANT_FOR_MATCHING = [
   "rutaDuracionMin",
 ];
 
-// Punto de salida de un servicio: el elegido en el formulario o, si nunca se eligio, el deposito.
-const salidaOf = (record) =>
-  record.salidaLat != null && record.salidaLng != null
+// Punto de salida de un servicio: el elegido en el formulario o, si nunca se eligio, el deposito. Desde SIN_ESPERA_DESDE nunca es un
+// lugar de espera: sin recojo declarado es la primera parada (null si todavia no hay paradas ubicadas).
+const salidaOf = (record) => {
+  if (sinEspera(record.fechaServicio)) return recojoDeclarado(record) ?? primeraParada(record.stops);
+  return record.salidaLat != null && record.salidaLng != null
     ? { direccion: record.salidaDireccion ?? "Salida", lat: record.salidaLat, lng: record.salidaLng }
     : (({ direccion, lat, lng }) => ({ direccion, lat, lng }))(defaultSalidaFor(record));
+};
+
+// Desde donde se calcula la ruta de un servicio (null = desde su primera parada).
+const inicioDeRuta = (record, salida) => {
+  if (!sinEspera(record.fechaServicio)) return salida ?? defaultSalidaFor(record);
+  return recojoDeclarado({ ...record, salidaDireccion: salida?.direccion, salidaLat: salida?.lat ?? null, salidaLng: salida?.lng ?? null });
+};
 
 // De lo que manda el formulario ({ direccion, lat?, lng? }) al punto con coordenadas. Con coordenadas
 // (sugerencia con ubicacion exacta) no se geocodifica; sin ellas se geocodifica el texto, y si no se
@@ -236,7 +245,7 @@ const buildStopsPipeline = async (direcciones, fallbackCiudad, salida = defaultS
   // Servicio sin destino todavia: no hay ruta que calcular.
   if (direcciones.length === 0) return { stopsCreate: [], destinazione: "", rutaDistanciaKm: null, rutaDuracionMin: null, rutaGeometria: null, rutaCalculadaAt: null };
   const stopsGeocoded = alreadyGeocoded ?? (await geocodeStops(direcciones, fallbackCiudad));
-  const ruta = await calculateRoute(routePoints(salida, stopsGeocoded, pasos));
+  const ruta = await calculateRoute(routePoints(salida ?? stopsGeocoded[0], stopsGeocoded, pasos));
 
   return {
     stopsCreate: stopsGeocoded.map((s, i) => ({
@@ -711,7 +720,7 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
     if (ubicacion.pais && !rest.pais) rest.pais = ubicacion.pais;
   }
   const { stopsCreate, destinazione, rutaDistanciaKm, rutaDuracionMin, rutaGeometria, rutaCalculadaAt } =
-    await buildStopsPipeline(direcciones, data.ciudad, salida ?? defaultSalidaFor(data), geocoded, pasosDe(data));
+    await buildStopsPipeline(direcciones, data.ciudad, inicioDeRuta(rest, salida), geocoded, pasosDe(data));
 
   // DHL: el codigo es el Shipment (el historico importado conserva el suyo).
   if (!skipActiveCheck) {
@@ -1144,10 +1153,10 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
       salidaChange = salidaInput === null ? null : await resolveSalida(salidaInput);
     }
     const currentSalida = salidaOf(record);
-    const nextSalida = salidaChange === undefined ? currentSalida : (salidaChange ?? salidaOf({}));
+    const nextSalida = salidaChange === undefined ? currentSalida : (salidaChange ?? salidaOf({ ...record, salidaLat: null, salidaLng: null }));
     const salidaMoved =
       salidaChange !== undefined &&
-      (nextSalida.lat !== currentSalida.lat || nextSalida.lng !== currentSalida.lng);
+      (nextSalida?.lat !== currentSalida?.lat || nextSalida?.lng !== currentSalida?.lng);
     // Marcar o desmarcar "pasa por Brennero" / "pasa por Frejus" cambia la ruta aunque la salida y las paradas sigan igual.
     const nextPasaPorBrennero = payload.pasaPorBrennero ?? record.pasaPorBrennero;
     const nextPasaPorFrejus = payload.pasaPorFrejus ?? record.pasaPorFrejus;
@@ -1160,7 +1169,7 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
         payload = rest;
       } else {
         const { stopsCreate, destinazione, rutaDistanciaKm, rutaDuracionMin, rutaGeometria, rutaCalculadaAt } =
-          await buildStopsPipeline(direcciones, payload.ciudad ?? localidadEscrita(direcciones) ?? record.ciudad, nextSalida, null, nextPasos);
+          await buildStopsPipeline(direcciones, payload.ciudad ?? localidadEscrita(direcciones) ?? record.ciudad, inicioDeRuta(record, salidaChange === undefined ? record.salidaLat != null ? currentSalida : null : salidaChange), null, nextPasos);
         // Cambio el destino sin escribir ciudad: se toma la de la nueva direccion.
         const ubicacion = esDhlAb(rest.spedizzione ?? record.spedizzione) && !("ciudad" in rest) ? await ubicacionDe(direcciones) : {};
         payload = {
@@ -1182,7 +1191,7 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
       if ((salidaMoved || brenneroMoved) && !("rutaDistanciaKm" in payload)) {
         const placed = record.stops.filter((s) => s.lat != null && s.lng != null);
         if (placed.length > 0) {
-          const ruta = await calculateRoute(routePoints(nextSalida, placed, nextPasos));
+          const ruta = await calculateRoute(routePoints(inicioDeRuta(record, nextSalida) ?? placed[0], placed, nextPasos));
           payload = {
             ...payload,
             rutaDistanciaKm: ruta?.distanciaKm ?? null,
