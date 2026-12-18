@@ -11,7 +11,7 @@ import { verificarDestino } from "./destinoVerificacion.service.js";
 import { paradasDelGiro, parseMercancia, parseServicioTexto } from "./servicioTexto.service.js";
 import { etiquetasDeGiro } from "../utils/paradaGiro.js";
 import { leerTextoExtra } from "./lecturaTexto.service.js";
-import { avisarServicioDirecto, intentarServicioDirecto } from "./servicioDirecto.service.js";
+import { avisarServicioDirecto, crearServicioDirecto, intentarServicioDirecto } from "./servicioDirecto.service.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { ETIQUETAS_APP } from "../constants/etiquetasApp.js";
 import { notificaEsitoSolicitud } from "./collegamentoInvio.service.js";
@@ -402,7 +402,20 @@ export const crearDesdeTextoForActor = async (actor, data) => {
     data: { ...sinNumeros(data.servicio, data), zona: data.servicio === "EXTRA_PIAZZA" ? (data.zona ?? "MILANO") : null, creadoPorId: actor.id, empresaId: null },
     include: OFFICE_INCLUDE,
   });
-  return toDto(solicitud, { office: true });
+  // La consegna pasa directo al Registro (con chofer y vehiculo "Sin asignar"): la oficina completa o corrige el resto desde ahi. Si el servicio no se puede
+  // crear, la solicitud queda PENDIENTE como siempre y no se pierde nada.
+  try {
+    const record = await crearServicioDirecto(solicitud);
+    const aceptada = await prisma.solicitudServicio.update({
+      where: { id: solicitud.id },
+      data: { estado: "ACEPTADA", recordId: record.id, revisadoAt: new Date(), motivoRechazo: null },
+      include: OFFICE_INCLUDE,
+    });
+    return toDto(aceptada, { office: true });
+  } catch (err) {
+    console.error("[desde-texto] no se pudo crear el servicio, queda como solicitud pendiente:", err.message);
+    return toDto(solicitud, { office: true });
+  }
 };
 
 // Lector de texto para el usuario cliente (Piazza): igual que el de la oficina pero sin lista de clientes (el "cliente" de la solicitud es el cliente

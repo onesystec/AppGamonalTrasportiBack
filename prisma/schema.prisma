@@ -645,6 +645,8 @@ model Record {
   horasDia            Float?
   horasNoche          Float?
   tiempoEspera        Float?
+  // Pedido del chofer de reprogramar o anular el servicio, a la espera de que el supervisor lo apruebe (ver cierreChofer.service.js).
+  cierreSolicitado    Json?
   // Jornada que declara el chofer al cerrar el servicio (ver utils/workHours.js): de
   // inicio/fin/espera/pausa salen horasDia, horasNoche y tiempoEspera. Solo cuentan para el
   // pago cuando el responsable las aprueba (horasEstado = APROBADAS); si no hay horas

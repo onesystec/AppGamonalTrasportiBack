@@ -1,4 +1,5 @@
 import { prisma } from "../config/prisma.js";
+import { hechoWhere } from "../config/payRates.js";
 
 // Servicios hechos de un chofer desde una fecha, con el estilo de manejo de su tramo si ya se calculo (ver drivingStyle.service.js).
 // Con jornada declarada o, si no, con hora de salida (fechaRetiro): de ahi sale el tramo que se le pide a OneSystec.
@@ -7,8 +8,7 @@ export const findDriverServicesForEstilo = ({ driverId, from, to }) =>
     where: {
       driverId,
       fechaServicio: { gte: from, ...(to ? { lt: to } : {}) },
-      estado: { in: ["CONSEGNATO", "RITIRATO"] },
-      OR: [{ horaInicioReal: { not: null }, horaFinReal: { not: null } }, { fechaRetiro: { not: null } }],
+      AND: [hechoWhere(), { OR: [{ horaInicioReal: { not: null }, horaFinReal: { not: null } }, { fechaRetiro: { not: null } }] }],
     },
     select: {
       id: true,

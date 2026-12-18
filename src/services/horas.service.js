@@ -1,4 +1,5 @@
 import { assertRetiroConfirmado } from "../utils/retiro.js";
+import { cuentaComoHecho } from "../config/payRates.js";
 import { canManageFinance } from "../utils/financeAccess.js";
 import { findGroupMembers, markGroupDelivered, setGroupKm } from "../models/compactado.model.js";
 import { findRecordById, findRecordsByHorasEstado, updateRecordById } from "../models/record.model.js";
@@ -154,7 +155,7 @@ export const submitHoursForActor = async (actor, id, body) => {
     kmRepartidos = { reparto, meta: repartoMeta(reparto, { origen, nota: body.kmExtra?.nota, por: actor.id }) };
   }
 
-  const markDelivered = body.entregado === true && !["CONSEGNATO", "RITIRATO"].includes(record.estado);
+  const markDelivered = body.entregado === true && !cuentaComoHecho(record);
   if (markDelivered) assertRetiroConfirmado(actor, tripMembers?.length ? tripMembers : [record], record.id);
   const now = new Date();
   const data = {
@@ -254,7 +255,7 @@ export const closeServiceForActor = async (actor, id, body) => {
       Object.assign(aprobacion, { horasEstado: "PENDIENTE", horasEnviadasAt: now, horasRevisadasAt: null, horasRevisadaPorId: null, horasNota: null });
     }
   }
-  const markDelivered = !["CONSEGNATO", "RITIRATO"].includes(record.estado);
+  const markDelivered = !cuentaComoHecho(record);
   if (markDelivered) assertRetiroConfirmado(actor, record.compactadoId ? await findGroupMembers(record.compactadoId) : [record], record.id);
   const updated = await updateRecordById(id, {
     ...(markDelivered ? { estado: "CONSEGNATO" } : {}),

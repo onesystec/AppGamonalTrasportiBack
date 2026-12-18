@@ -47,6 +47,7 @@ import { getFreshVehiclePositionByTarga } from "./velocityFleet.service.js";
 import { env } from "../config/env.js";
 import { defaultSalidaFor, primeraParada, recojoDeclarado, sinEspera } from "../constants/salidaPorDefecto.js";
 import { pasosDe, routePoints } from "../constants/brennero.js";
+import { soloEntregado } from "../config/payRates.js";
 import { toRomeParts } from "../constants/appsheetMaps.js";
 import { OPEN_STATES, setGroupOpenEstado } from "../models/compactado.model.js";
 import { viajesAplican } from "../config/viajes.js";
@@ -467,6 +468,7 @@ const toFullResponse = (record) => {
     pasaPorFrejus: Boolean(record.pasaPorFrejus),
     retiroPaqueteAt: record.retiroPaqueteAt ?? null,
     retiroConfirmadoAt: record.retiroConfirmadoAt ?? null,
+    cierreSolicitado: record.cierreSolicitado ?? null,
     retiroPendiente: faltaRetiro(record),
     mancatos: toMancatosSummary(record.mancatos),
     faltantes: faltantesOf(record),
@@ -612,6 +614,7 @@ const toChoferResponse = (record) => ({
   fechaRetiro: record.fechaRetiro,
   retiroPaqueteAt: record.retiroPaqueteAt ?? null,
   retiroConfirmadoAt: record.retiroConfirmadoAt ?? null,
+  cierreSolicitado: record.cierreSolicitado ?? null,
   retiroPendiente: faltaRetiro(record),
   reprogramado: record.reprogramadoAt ? { at: record.reprogramadoAt } : null,
   anulado: record.anuladoAt ? { at: record.anuladoAt } : null,
@@ -948,7 +951,8 @@ export const confirmarRetiroForActor = async (actor, id, file) => {
   const salida = salidaAlConfirmar(record, ahora);
   await updateRecordById(id, { retiroConfirmadoAt: ahora, ...(record.retiroPaqueteAt ? {} : { retiroPaqueteAt: ahora }), ...salida });
   if (salida.fechaRetiro) void rematchAssignmentsForVehicle(record.vehicleId);
-  if (record.estado === "IN_SOSPESO") return updateRecordForActor(actor, id, { estado: "IN_CONSEGNA" });
+  // Desde SOLO_ENTREGADO_DESDE la foto del retiro deja el servicio "Retirado"; antes pasaba a "En camino".
+  if (record.estado === "IN_SOSPESO") return updateRecordForActor(actor, id, { estado: soloEntregado(record.fechaServicio) ? "RITIRATO" : "IN_CONSEGNA" });
   return getRecordByIdForActor(actor, id);
 };
 

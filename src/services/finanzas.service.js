@@ -1,6 +1,6 @@
 import { canManageFinance } from "../utils/financeAccess.js";
 import { viajesAplican } from "../config/viajes.js";
-import { PAYABLE_STATUSES, tariffForDisplay, tariffForMonth } from "../config/payRates.js";
+import { cuentaComoHecho, tariffForDisplay, tariffForMonth } from "../config/payRates.js";
 import {
   findCombustibleLite,
   findRecordsForFuelAudit,
@@ -269,7 +269,7 @@ export const computePayIfApproved = (record) =>
 
 // Un servicio reprogramado por la oficina (reprogramadoAt) o anulado con km (anuladoAt) se paga por lo que el chofer hizo hasta ahi.
 const isPayable = (record) =>
-  PAYABLE_STATUSES.includes(record.estado) ||
+  cuentaComoHecho(record) ||
   (record.estado === "RISCHEDULATO" && Boolean(record.reprogramadoAt)) ||
   (record.estado === "ANNULLATO" && Boolean(record.anuladoAt));
 

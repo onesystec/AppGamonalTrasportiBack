@@ -1,4 +1,5 @@
 import { prisma } from "../config/prisma.js";
+import { hechoWhere } from "../config/payRates.js";
 import {
   AVISO_DIAS,
   AVISO_DIAS_DEFAULT,
@@ -58,8 +59,7 @@ export const getVencimientosForActor = async (actor) => {
       .groupBy({
         by: ["driverId"],
         where: {
-          estado: { in: ["CONSEGNATO", "RITIRATO"] },
-          fechaServicio: { gte: new Date(Date.now() - MANEJA_DIAS * DAY_MS) },
+          AND: [hechoWhere(), { fechaServicio: { gte: new Date(Date.now() - MANEJA_DIAS * DAY_MS) } }],
         },
       })
       .catch((err) => {
