@@ -72,6 +72,7 @@ const dto = (c) => ({
   remotoUrl: c.remotoUrl,
   client: c.client ? { id: c.client.id, nombre: c.client.nombre } : null,
   condividiServiziInCorso: c.condividiServiziInCorso,
+  areasCondivise: c.areasCondivise ?? [],
   ultimoErrore: c.ultimoErrore ?? null,
   ultimoErroreAt: c.ultimoErroreAt ?? null,
   createdAt: c.createdAt,

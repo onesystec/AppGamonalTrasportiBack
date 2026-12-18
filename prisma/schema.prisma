@@ -1732,6 +1732,8 @@ model Collegamento {
   ultimoErroreAt    DateTime?
   // Interruptor del Owner: la otra app puede pedir (POST /vivo) los servicios que Gamonal tiene en curso, con su posicion. Apagado hasta que el Owner lo active.
   condividiServiziInCorso Boolean     @default(false)
+  // Tipos de servicio (claves de constants/areas.js: dhl-milano, ab-service, piazza-roma...) cuyos registros puede ver esta app. Los marca el Owner con casillas; vacio = ninguno.
+  areasCondivise    String[]          @default([])
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 

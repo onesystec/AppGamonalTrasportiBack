@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AREA_KEYS } from "../constants/areas.js";
 
 const id = z.string().trim().min(1).max(100);
 const testo = (max) => z.string().trim().max(max);
@@ -48,3 +49,12 @@ export const servizioRemotoSchema = z
 export const vivoRemotoSchema = z.object({});
 export const condivisioneSchema = z.object({ condividiServiziInCorso: z.boolean() });
 export const annulloRemotoSchema = z.object({ motivo: opz(300) });
+
+// Tipos de servicio (areas) que se comparten con una app conectada (solo Owner). [] = ninguno.
+export const areeSchema = z.object({ areas: z.array(z.enum(AREA_KEYS)).max(AREA_KEYS.length) });
+// POST /registri (la pide la otra app): mes opcional ("AAAA-MM"), pagina por cursor (id del ultimo registro recibido).
+export const registriRemotiSchema = z.object({
+  mese: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  cursor: id.optional(),
+  limite: z.coerce.number().int().min(1).max(200).optional(),
+});

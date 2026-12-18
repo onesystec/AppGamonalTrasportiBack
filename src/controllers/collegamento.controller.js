@@ -11,6 +11,7 @@ import {
   scollega,
   statoCollegamenti,
 } from "../services/collegamento.service.js";
+import { impostaAree, registriCondivisi } from "../services/collegamentoRegistri.service.js";
 import { serviziInCorso } from "../services/collegamentoVivo.service.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
@@ -35,6 +36,7 @@ export const elimina = asyncHandler(async (req, res) => {
   res.status(204).send();
 });
 export const condividi = asyncHandler(async (req, res) => ok(res, { collegamento: await impostaCondivisione(req.user, req.params.id, req.body.condividiServiziInCorso) }));
+export const aree = asyncHandler(async (req, res) => ok(res, { areasCondivise: await impostaAree(req.params.id, req.body.areas) }));
 export const reinvia = asyncHandler(async (req, res) => ok(res, await reinviaSolicitud(req.params.id)));
 
 // API publica (la llama la otra app: sin sesion, por token)
@@ -46,3 +48,7 @@ export const pubVivo = asyncHandler(async (req, res) => {
   ok(res, await serviziInCorso(req.collegamento));
 });
 export const pubAnnullo = asyncHandler(async (req, res) => ok(res, await riceviAnnullo(req.collegamento, req.params.recordId, req.body)));
+export const pubRegistri = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  ok(res, await registriCondivisi(req.collegamento, req.body));
+});
