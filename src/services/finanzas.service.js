@@ -248,6 +248,8 @@ export const computeServicePay = (record, { kmViaje = null, viajeMin = 0, viajeS
     // Servicio fuera del horario laboral (noche, fin de semana o festivo): es lo que va "aparte del basico" en los choferes con el pago aparte activado.
     fueraHorario: reperibilidad !== null,
     horasManejo: round2(horasManejo),
+    // Las horas de manejo "reales": los km que se pagan / km por hora, sin el tiempo de ruta de los servicios cortos (el calculo antiguo lo usaba).
+    horasManejoKm: round2(modo === "KM" && km > 0 ? km / kmBloque : 0),
     tiempoRuta,
     kmFuente,
     esperaHoras: round2(esperaHoras),
@@ -365,6 +367,11 @@ export const payOf = (record, ctx) => {
   if (record.id !== viaje.principalId) return includedPay(record, viaje);
   return { ...computeServicePay(record, { kmViaje: viaje.km, viajeMin: viaje.min, viajeSinCircuito: viaje.sinCircuito, kmFijado: viaje.fijado }), viajeServicios: viaje.servicios };
 };
+
+// Desde que se paga por categoria, las horas de manejo que se muestran son las de los km (km / km por hora), no el tiempo de ruta del calculo antiguo.
+// El pago antiguo sigue usando su propio calculo (por eso se pasa una copia y no se toca el original).
+const conHorasDeManejo = (pay, tarifa) =>
+  tarifa.pagoPorCategoria && pay.modo === "KM" && pay.horasManejoKm != null ? { ...pay, horasManejo: pay.horasManejoKm, tiempoRuta: false } : pay;
 
 const emptyPay = () => ({ total: 0, base: 0, espera: 0, reperibilidad: 0, salidas: 0, salidasNoche: 0, kmDudosos: 0, servicios: 0, choferes: new Set() });
 const addPay = (acc, record, pay) => {
@@ -957,7 +964,7 @@ export const getPagosChoferesForActor = async (actor, query) => {
   for (const r of records) {
     const pagoAntiguo = payOf(r, viajes);
     const parte = categoria?.porServicio.get(r.id);
-    const pay = parte ? conCategoria(pagoAntiguo, parte) : pagoAntiguo;
+    const pay = conHorasDeManejo(parte ? conCategoria(pagoAntiguo, parte) : pagoAntiguo, tarifaMes);
     pagos.set(r.id, pay);
     addPay(total, r, pay);
     const entry = byDriver.get(r.driverId) ?? newPayEntry(r.driverId, r.driver ? `${r.driver.nombre} ${r.driver.apellido}` : "Sin chofer");
@@ -1037,7 +1044,8 @@ export const getPagosChoferesForActor = async (actor, query) => {
         horasDia: round2(e.horasDia),
         horasNoche: round2(e.horasNoche),
         km: round2(e.km),
-        horasManejo: round2(e.horasManejo),
+        // Con el pago por categoria: las horas de los km (sin sumar redondeos servicio por servicio).
+        horasManejo: round2(tarifaMes.pagoPorCategoria ? e.km / kmhPagoInfo(e.driverId, month, tarifaMes.kmBloque).valor : e.horasManejo),
         esperaHoras: round2(e.esperaHoras),
         esperaPendienteHoras: round2(e.esperaPendienteHoras),
         pagoBase: round2(e.pagoBase),
