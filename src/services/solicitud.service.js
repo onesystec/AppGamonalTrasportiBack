@@ -8,6 +8,7 @@ import { getSignedUrlForKey } from "./storage.service.js";
 import { geocodeAddress, geocodePreview } from "./geocoding.service.js";
 import { calculateRoute } from "./routing.service.js";
 import { verificarDestino } from "./destinoVerificacion.service.js";
+import { aprendidoDe } from "./lectorAprendido.service.js";
 import { paradasDelGiro, parseMercancia, parseServicioTexto } from "./servicioTexto.service.js";
 import { etiquetasDeGiro } from "../utils/paradaGiro.js";
 import { leerTextoExtra } from "./lecturaTexto.service.js";
@@ -376,7 +377,7 @@ const localizarLugares = (lugares = []) =>
 export const leerTextoForActor = async (actor, { servicio, zona, texto }) => {
   assertServicioDelActor(actor, servicio, zona);
   const clients = await prisma.client.findMany({ select: { id: true, nombre: true } });
-  const reglas = parseServicioTexto(texto, { clients, servicio });
+  const reglas = parseServicioTexto(texto, { clients, servicio, aprendido: await aprendidoDe(servicio) });
   // Extra Piazza no tiene formato fijo: ademas de las reglas lee la IA, que aprende de lo que la oficina deja al guardar.
   const extra = servicio === "EXTRA_PIAZZA" ? await leerTextoExtra(actor, { reglas, mercancia: parseMercancia(reglas.descripcion) }) : null;
   const { eta, ...leido } = extra
