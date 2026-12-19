@@ -16,7 +16,7 @@ Object.assign(process.env, {
   GOOGLE_MAPS_API_KEY: "x",
 });
 
-const { aRegistroCondiviso, impostaAree, rangoMes, registriCondivisi } = await import("../src/services/collegamentoRegistri.service.js");
+const { aRegistroCondiviso, fotoDelRegistro, impostaAree, rangoMes, registriCondivisi, sinImportes } = await import("../src/services/collegamentoRegistri.service.js");
 const { areeSchema, registriRemotiSchema } = await import("../src/validators/collegamento.validator.js");
 const { prisma } = await import("../src/config/prisma.js");
 const { recordAreaWhere } = await import("../src/utils/areaAccess.js");
@@ -51,7 +51,8 @@ const registro = (extra = {}) => ({
 test("un registro compartido solo lleva datos operativos", () => {
   const r = aRegistroCondiviso(registro());
   assert.deepEqual(Object.keys(r).sort(), [
-    "aggiornatoAt", "area", "autista", "cliente", "ciudad", "codigo", "destino", "estado", "eta", "fechaServicio", "id", "orderNumero", "shipment", "tappe", "targa",
+    "aggiornatoAt", "area", "autista", "cliente", "ciudad", "codigo", "customer", "destino", "estado", "eta", "fechaServicio", "id", "numFoto", "orderNumero",
+    "ritiro", "shipment", "tappe", "targa",
   ].sort());
   assert.equal(r.area, "DHL Milano");
   assert.equal(r.autista, "José Guizado");
@@ -176,4 +177,123 @@ test("el Owner guarda los tipos sin repetidos y solo en una conexion activa", as
   assert.deepEqual(guardado, { where: { id: "c1" }, data: { areasCondivise: ["dhl-milano", "ab-service"] } });
   await assert.rejects(() => conPrisma([["collegamento", "findUnique", async () => ({ id: "c1", stato: "IN_ATTESA" })]], () => impostaAree("c1", [])), { statusCode: 409 });
   await assert.rejects(() => conPrisma([["collegamento", "findUnique", async () => null]], () => impostaAree("zz", [])), { statusCode: 404 });
+});
+
+// ---- campos nuevos ----
+
+test("descripcion, mercancia, nota y texto original salen recortados y sin dinero", () => {
+  const texto = ["SHIPMENT: SHP1", "ORDER: ORD1", "Cliente: HP", "Pagato al 50%", "Extra onsite 40 \u20ac", "Consegnare al piano 2"].join("\n");
+  const r = aRegistroCondiviso(registro({ descripcion: texto, comentarios: "Citofono rotto\nImporto 120 EUR", merceBultos: 3, mercePesoKg: 41.5, merceDimensiones: "120x80x60" }));
+  assert.equal(r.merce, "3 colli · 41.5 kg · 120x80x60");
+  assert.equal(r.note, "Citofono rotto");
+  assert.ok(r.descrizione.includes("Consegnare al piano 2"));
+  assert.equal(r.testoOrigine, r.descrizione);
+  for (const t of [r.descrizione, r.testoOrigine, r.note]) assert.ok(!/\u20ac|EUR|Pagato|Importo|\b40\b|\b120\b/.test(t), t);
+  assert.equal(aRegistroCondiviso(registro({ descripcion: "SHP1\n" + "a\n".repeat(3000) })).descrizione.length <= 1000, true);
+  assert.equal(sinImportes("3 EUR-pallet"), "3 EUR-pallet");
+});
+
+test("una descripcion escrita a mano no se presenta como texto original", () => {
+  assert.equal(aRegistroCondiviso(registro({ descripcion: "Entrega urgente" })).testoOrigine, undefined);
+  assert.equal(aRegistroCondiviso(registro({ descripcion: "linea\nlinea\nlinea" })).testoOrigine, undefined);
+  // El de una app conectada es un resumen armado por Gamonal, no el texto original.
+  assert.equal(aRegistroCondiviso(registro({ descripcion: "Codice Piazza: SHP1\nb\nc", solicitud: { collegamentoId: "otra" } })).testoOrigine, undefined);
+  assert.equal(aRegistroCondiviso(registro(), { textoLectura: "RITIRO ... CONSEGNA ..." }).testoOrigine, "RITIRO ... CONSEGNA ...");
+});
+
+test("el recojo de un servicio propio es una direccion: pedido, salida, deposito del tipo o primera parada", () => {
+  assert.equal(aRegistroCondiviso(registro()).ritiro, "Via Walter Tobagi, 8, 20068 Bettola-Zeloforamagno MI");
+  assert.match(aRegistroCondiviso(registro({ extrasPiazzaZona: "ROMA" })).ritiro, /^Via Gaspare D'Urso, 94/);
+  assert.equal(aRegistroCondiviso(registro({ spedizzione: "AB_SERVICE" })).ritiro, "45.375639, 9.799305");
+  assert.equal(aRegistroCondiviso(registro({ salidaDireccion: "Via Roma 1, Lodi", salidaLat: 45.3, salidaLng: 9.5 })).ritiro, "Via Roma 1, Lodi");
+  assert.equal(aRegistroCondiviso(registro({ solicitud: { ritiro: "Magazzino X, Pero" } })).ritiro, "Magazzino X, Pero");
+  const piazza = registro({ spedizzione: "EXTRA_PIAZZA", stops: [{ orden: 1, direccion: "Ritiro A", lat: 1, lng: 1 }, { orden: 2, direccion: "Consegna B", lat: 2, lng: 2 }] });
+  assert.equal(aRegistroCondiviso(piazza).ritiro, "Ritiro A");
+  assert.equal(aRegistroCondiviso({ ...piazza, stops: [piazza.stops[1]] }).ritiro, undefined);
+});
+
+test("cliente final: la ficha del servicio, o lo escrito en el pedido si la ficha es un comodin", () => {
+  assert.equal(aRegistroCondiviso(registro({ client: { nombre: "HP" } })).customer, "HP");
+  assert.equal(aRegistroCondiviso(registro({ client: { nombre: "ab" }, solicitud: { cliente: "Polyglass" } })).customer, "Polyglass");
+  assert.equal(aRegistroCondiviso(registro({ client: { nombre: "ab" } })).customer, undefined);
+  assert.equal(aRegistroCondiviso(registro({ client: { nombre: "Piazza Spedizioni", collegamento: { id: "c1" } } })).customer, undefined);
+});
+
+// ---- las rutas reales por HTTP, con la base simulada ----
+
+const express = (await import("express")).default;
+const { pubblico } = await import("../src/routes/collegamento.routes.js");
+const { errorHandler } = await import("../src/middlewares/errorHandler.js");
+const { sha256 } = await import("../src/services/collegamentoInvio.service.js");
+
+const TOKEN = "t".repeat(40);
+const archivo = (id, tipoArchivo, ext) => ({ id, tipoArchivo, archivoKey: `records/r1/${tipoArchivo}-${id}.${ext}`, createdAt: new Date("2026-12-19T10:00:00Z") });
+const FOTOS = [archivo("f1", "BOLLA", "webp"), archivo("f2", "FOTO_ENTREGA", "pdf"), archivo("f3", "FOTO_ENTREGA", "png")];
+
+test("por HTTP: token, permisos, fotos, numFoto y limite compartido", async () => {
+  let conexion = { id: "c-http", stato: "ATTIVO", ruolo: "CLIENTE", areasCondivise: ["dhl-milano"], tokenEntranteHash: sha256(TOKEN) };
+  let consultaFoto;
+  let filasFoto = FOTOS;
+  const app = express();
+  app.use(express.json());
+  app.use("/p", pubblico);
+  app.use(errorHandler);
+  const server = app.listen(0);
+  const pide = async (ruta, token = TOKEN) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/p/c-http${ruta}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: "{}",
+    });
+    return { status: res.status, json: await res.json() };
+  };
+  try {
+    await conPrisma(
+      [
+        ["collegamento", "findUnique", async () => conexion],
+        ["record", "findMany", async () => [registro({ files: FOTOS })]],
+        ["record", "findFirst", async (q) => ((consultaFoto = q), q.where.id === "r1" ? { files: filasFoto } : null)],
+      ],
+      async () => {
+        assert.equal((await pide("/registri/r1/foto", "malo")).status, 401);
+
+        const lista = await pide("/registri");
+        const fotos = await pide("/registri/r1/foto");
+        assert.equal(fotos.status, 200);
+        // El png no se ofrece ni se cuenta.
+        assert.equal(lista.json.data.registri[0].numFoto, 2);
+        assert.equal(fotos.json.data.foto.length, 2);
+        assert.deepEqual(consultaFoto.where, { id: "r1", ...recordAreaWhere({ cargo: "ADMIN", areasPermitidas: ["dhl-milano"] }) });
+        const [bolla, entrega] = fotos.json.data.foto;
+        assert.deepEqual({ ...bolla, url: undefined }, { id: "f1", tipo: "BOLLA", url: undefined, esPdf: false, creatoAt: "2026-12-19T10:00:00.000Z" });
+        assert.equal(entrega.esPdf, true);
+        for (const f of fotos.json.data.foto) {
+          const url = new URL(f.url);
+          assert.equal(url.protocol, "https:");
+          assert.ok(url.hostname.endsWith(".r2.cloudflarestorage.com"), url.hostname);
+          assert.match(url.pathname, /\.(webp|pdf)$/);
+          assert.equal(url.username + url.password, "");
+          assert.equal(url.searchParams.get("X-Amz-Expires"), "900");
+          assert.ok(f.url.length < 4000);
+        }
+
+        filasFoto = [];
+        assert.deepEqual((await pide("/registri/r1/foto")).json.data, { foto: [] });
+        // Registro que no existe o de un tipo no compartido: la consulta filtrada no lo devuelve.
+        assert.equal((await pide("/registri/otro/foto")).status, 404);
+
+        conexion = { ...conexion, stato: "SCOLLEGATO" };
+        assert.equal((await pide("/registri/r1/foto")).status, 409);
+        conexion = { ...conexion, stato: "ATTIVO" };
+
+        // 30 por minuto entre los dos endpoints: hasta aqui van 5 con token valido.
+        const estados = [];
+        for (let i = 0; i < 26; i += 1) estados.push((await pide(i % 2 ? "/registri" : "/registri/r1/foto")).status);
+        assert.equal(estados.filter((e) => e === 200).length, 25);
+        assert.equal(estados.at(-1), 429);
+      }
+    );
+  } finally {
+    server.close();
+  }
 });

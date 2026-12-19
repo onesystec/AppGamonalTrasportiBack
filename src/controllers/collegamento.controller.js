@@ -11,7 +11,7 @@ import {
   scollega,
   statoCollegamenti,
 } from "../services/collegamento.service.js";
-import { impostaAree, registriCondivisi } from "../services/collegamentoRegistri.service.js";
+import { fotoDelRegistro, impostaAree, registriCondivisi } from "../services/collegamentoRegistri.service.js";
 import { serviziInCorso } from "../services/collegamentoVivo.service.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
@@ -51,4 +51,8 @@ export const pubAnnullo = asyncHandler(async (req, res) => ok(res, await riceviA
 export const pubRegistri = asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   ok(res, await registriCondivisi(req.collegamento, req.body));
+});
+export const pubFoto = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  ok(res, await fotoDelRegistro(req.collegamento, req.params.registroId));
 });

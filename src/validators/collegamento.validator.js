@@ -7,6 +7,7 @@ const opz = (max) => testo(max).nullish();
 
 export const idParamSchema = z.object({ id });
 export const annulloParamSchema = z.object({ id, recordId: id });
+export const fotoParamSchema = z.object({ id, registroId: id });
 
 // Oficina (solo Owner, salvo "Reinvia")
 export const accettaSchema = z.object({ clientId: id.nullish() });
