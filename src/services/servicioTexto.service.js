@@ -543,8 +543,40 @@ export const parseMercancia = (lines) => {
   };
 };
 
+// Distancia de edicion (letras cambiadas, faltantes o sobrantes): para reconocer un nombre mal tipeado.
+const distancia = (a, b) => {
+  if (Math.abs(a.length - b.length) > 3) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j += 1) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+};
+// Cuantas letras de diferencia se perdonan: nada en nombres cortos (EMC2 no es EMC3), una en los medianos, dos en los largos.
+const tolerancia = (n) => (n < 5 ? 0 : n < 9 ? 1 : 2);
+
+// El unico candidato claramente mas parecido a "wanted" (null si ninguno o si hay empate).
+const masParecido = (wanted, candidatos, nombreDe) => {
+  const tol = tolerancia(wanted.length);
+  if (!tol) return null;
+  let mejor = null;
+  let empate = false;
+  for (const c of candidatos) {
+    const d = distancia(wanted, norm(nombreDe(c)));
+    if (d > tol) continue;
+    if (!mejor || d < mejor.d) {
+      mejor = { c, d };
+      empate = false;
+    } else if (d === mejor.d && nombreDe(c) !== nombreDe(mejor.c)) empate = true;
+  }
+  return mejor && !empate ? mejor.c : null;
+};
+
+// Lo que la app fue aprendiendo de los servicios ya cargados (ver lectorAprendido.service.js): { clientes: Map(nombre del texto -> id de cliente), ciudades: [nombres] }.
 // Cliente del texto -> el de tu lista (por nombre; sin diferencias de mayusculas, acentos ni espacios). null si no hay uno claro.
-export const matchClient = (name, clients) => {
+export const matchClient = (name, clients, aprendido = null) => {
   if (!name) return null;
   const wanted = norm(name);
   if (!wanted) return null;
@@ -555,11 +587,29 @@ export const matchClient = (name, clients) => {
     const n = norm(c.nombre);
     return n && (` ${n} `.includes(` ${wanted} `) || ` ${wanted} `.includes(` ${n} `));
   });
-  return contained.length === 1 ? contained[0] : null;
+  if (contained.length === 1) return contained[0];
+  // Como la oficina ya lo escribio antes con ese mismo nombre del texto, y como se escribe casi igual (un error de tipeo).
+  const alias = aprendido?.clientes?.get(wanted);
+  const porAlias = alias ? clients.find((c) => c.id === alias) : null;
+  if (porAlias) return porAlias;
+  return masParecido(wanted, clients, (c) => c.nombre);
+};
+
+// La ciudad del texto con la ortografia que ya se uso en servicios anteriores ("MILANOO" -> "Milano"). Sin parecido claro, queda como vino.
+const ciudadConocida = (ciudad, conocidas = []) => {
+  if (!ciudad || !conocidas.length) return ciudad;
+  const wanted = norm(ciudad);
+  return conocidas.find((c) => norm(c) === wanted) ?? masParecido(wanted, conocidas, (c) => c) ?? ciudad;
+};
+
+// El cliente que escribe un texto ya guardado (para aprender cuales nombres del texto corresponden a que cliente).
+export const clienteDelTexto = (text) => {
+  const lines = cleanText(text);
+  return findCliente(` ${lines.replace(/\s+/g, " ")} `, lines);
 };
 
 // text: el texto pegado. clients: [{ id, nombre }] (para reconocer al cliente). now: para completar la fecha cuando solo viene la hora.
-export const parseServicioTexto = (text, { clients = [], now = new Date(), servicio = "DHL_MILANO" } = {}) => {
+export const parseServicioTexto = (text, { clients = [], now = new Date(), servicio = "DHL_MILANO", aprendido = null } = {}) => {
   const avisos = [];
   const lines = cleanText(text);
   if (servicio === "EXTRA_PIAZZA") return parseExtraPiazza(lines, now);
@@ -578,9 +628,9 @@ export const parseServicioTexto = (text, { clients = [], now = new Date(), servi
   if (cruzados) [shipment, orderNumero] = [orderNumero, shipment];
   // AB Service es siempre del cliente AB: si el texto no dice otro, se da por AB.
   const clienteTexto = findCliente(flat, lines) ?? (esAb ? "AB" : null);
-  const client = matchClient(clienteTexto, clients);
+  const client = matchClient(clienteTexto, clients, aprendido);
   const tipoPedido = findTipo(flat, avisos);
-  const ciudadTexto = findCity(flat, lines);
+  const ciudadTexto = ciudadConocida(findCity(flat, lines), aprendido?.ciudades);
   const calle = findCalle(flat);
   const cap = findCap(flat);
   const pais = findPais(flat);
