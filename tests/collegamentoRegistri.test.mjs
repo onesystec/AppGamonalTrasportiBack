@@ -51,14 +51,14 @@ const registro = (extra = {}) => ({
 test("un registro compartido solo lleva datos operativos", () => {
   const r = aRegistroCondiviso(registro());
   assert.deepEqual(Object.keys(r).sort(), [
-    "aggiornatoAt", "area", "autista", "cliente", "ciudad", "codigo", "customer", "destino", "estado", "eta", "fechaServicio", "id", "numFoto", "orderNumero",
-    "ritiro", "shipment", "tappe", "targa",
+    "aggiornatoAt", "area", "autista", "cliente", "ciudad", "codigo", "customer", "dataRitiro", "destino", "estado", "eta", "fechaServicio", "fermate", "id", "km",
+    "numFoto", "numFotoConsegna", "numFotoRitiro", "orderNumero", "ritiro", "shipment", "tappe", "targa",
   ].sort());
   assert.equal(r.area, "DHL Milano");
   assert.equal(r.autista, "José Guizado");
   assert.equal(r.eta, "2026-12-10T09:30:00.000Z");
   const texto = JSON.stringify(r);
-  for (const prohibido of ["precioKm", "peajes", "costoHotel", "kilometros", "jose@x.it"]) assert.ok(!texto.includes(prohibido), prohibido);
+  for (const prohibido of ["precioKm", "peajes", "costoHotel", "kilometros", "jose@x.it", "1.2", "totalKm", "precio"]) assert.ok(!texto.includes(prohibido), prohibido);
 });
 
 test("sin chofer ni vehiculo asignados (Sin asignar) no se manda autista ni targa", () => {
@@ -291,6 +291,123 @@ test("por HTTP: token, permisos, fotos, numFoto y limite compartido", async () =
         for (let i = 0; i < 26; i += 1) estados.push((await pide(i % 2 ? "/registri" : "/registri/r1/foto")).status);
         assert.equal(estados.filter((e) => e === 200).length, 25);
         assert.equal(estados.at(-1), 429);
+      }
+    );
+  } finally {
+    server.close();
+  }
+});
+
+// ---- datos de "Editar servicio": km, tipo, aplicacion, fecha retiro, mercancia, paradas, fotos ----
+
+const completo = () =>
+  registro({
+    kilometros: 74,
+    tipoPedido: "ASAP",
+    aplicativo: "MILANO_3",
+    fechaRetiro: new Date("2026-12-10T06:15:00Z"),
+    mercePesoKg: 41.5,
+    merceDimensiones: "120x80x60",
+    merceBultos: 3,
+    precioKm: 1.2,
+    totalKm: 88,
+    stops: [{ orden: 1, direccion: "Milano Linate" }, { orden: 2, direccion: "Via Italia 9, 20900 Monza MB" }],
+    files: [archivo("a", "BOLLA", "webp"), archivo("b", "BOLLA", "jpg"), archivo("c", "FOTO_ENTREGA", "pdf"), archivo("d", "FOTO_ENTREGA", "png"), archivo("e", "CMR", "webp")],
+  });
+
+test("un servicio con todos los datos lleva los 10 puntos con los nombres exactos", () => {
+  const r = aRegistroCondiviso(completo());
+  assert.strictEqual(r.km, 74);
+  assert.equal(r.urgenza, "ASAP");
+  assert.equal(r.applicazione, "MILANO 3");
+  assert.equal(r.dataRitiro, "2026-12-10T06:15:00.000Z");
+  assert.strictEqual(r.pesoKg, 41.5);
+  assert.equal(r.dimensioni, "120x80x60");
+  assert.strictEqual(r.colli, 3);
+  assert.deepEqual(r.fermate, [
+    { magazzino: null, destinazione: null, indirizzo: "Milano Linate" },
+    // El destino del servicio es esa misma direccion: no se repite como nombre.
+    { magazzino: null, destinazione: null, indirizzo: "Via Italia 9, 20900 Monza MB" },
+  ]);
+  assert.deepEqual(r.tappe, ["Milano Linate", "Via Italia 9, 20900 Monza MB"]);
+  assert.equal(r.targa, "CV627GV");
+  // Bolla y entrega, sin el png ni documentos de otro tipo; el total es la suma.
+  assert.deepEqual([r.numFoto, r.numFotoRitiro, r.numFotoConsegna], [3, 2, 1]);
+  assert.equal(r.numFoto, r.numFotoRitiro + r.numFotoConsegna);
+});
+
+test("la ultima parada lleva el nombre del destino cuando es distinto a su direccion", () => {
+  const r = aRegistroCondiviso(registro({ destinazione: "Navetta Settala", stops: [{ orden: 1, direccion: "Via Roma 1, Settala MI" }] }));
+  assert.deepEqual(r.fermate, [{ magazzino: null, destinazione: "Navetta Settala", indirizzo: "Via Roma 1, Settala MI" }]);
+});
+
+test("un servicio sin datos opcionales no falla: sin km, mercancia ni fotos; dataRitiro null", () => {
+  const r = aRegistroCondiviso(registro({ kilometros: null, stops: [], files: [], client: null }));
+  for (const campo of ["km", "urgenza", "applicazione", "pesoKg", "dimensioni", "colli", "fermate"]) assert.equal(r[campo], undefined, campo);
+  assert.strictEqual(r.dataRitiro, null);
+  assert.deepEqual([r.numFoto, r.numFotoRitiro, r.numFotoConsegna], [0, 0, 0]);
+  // 0, negativos y valores fuera de rango son "sin dato".
+  const raros = aRegistroCondiviso(registro({ kilometros: 0, mercePesoKg: -2, merceBultos: 0 }));
+  assert.equal(raros.km, undefined);
+  assert.equal(raros.pesoKg, undefined);
+  assert.equal(raros.colli, undefined);
+  assert.equal(aRegistroCondiviso(registro({ kilometros: 100001 })).km, undefined);
+  assert.strictEqual(aRegistroCondiviso(registro({ kilometros: 74.004 })).km, 74);
+});
+
+test("los maximos de longitud se respetan y no salen importes", () => {
+  const largo = "x".repeat(900);
+  const r = aRegistroCondiviso(
+    completo()
+  );
+  const mucho = aRegistroCondiviso(
+    registro({
+      tipoPedido: largo,
+      merceDimensiones: largo,
+      destinazione: largo,
+      stops: Array.from({ length: 40 }, (_, i) => ({ orden: i + 1, direccion: `${largo} ${i}` })),
+      files: Array.from({ length: 130 }, (_, i) => archivo(`f${i}`, "BOLLA", "webp")),
+    })
+  );
+  assert.ok(mucho.urgenza.length <= 40);
+  assert.ok(mucho.dimensioni.length <= 100);
+  assert.equal(mucho.fermate.length, 30);
+  for (const f of mucho.fermate) {
+    assert.ok(f.indirizzo.length <= 300);
+    assert.ok((f.destinazione ?? "").length <= 150);
+  }
+  assert.ok(mucho.numFoto <= 100);
+  // Ningun campo de dinero, ni por nombre ni por valor (precioKm 1.2, totalKm 88).
+  const texto = JSON.stringify(r);
+  for (const prohibido of ["precio", "totalKm", "importe", "factura", "\"88\"", ":88", "1.2"]) assert.ok(!texto.includes(prohibido), prohibido);
+});
+
+test("por HTTP: la lista lleva km y numFoto igual a lo que devuelve /foto", async () => {
+  const conexion = { id: "c-km", stato: "ATTIVO", ruolo: "CLIENTE", areasCondivise: ["dhl-milano"], tokenEntranteHash: sha256(TOKEN) };
+  const fila = completo();
+  const app = express();
+  app.use(express.json());
+  app.use("/p", pubblico);
+  app.use(errorHandler);
+  const server = app.listen(0);
+  const pide = async (ruta) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/p/c-km${ruta}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` }, body: "{}" });
+    return res.json();
+  };
+  try {
+    await conPrisma(
+      [
+        ["collegamento", "findUnique", async () => conexion],
+        ["record", "findMany", async () => [fila]],
+        ["record", "findFirst", async () => ({ files: fila.files })],
+      ],
+      async () => {
+        const lista = (await pide("/registri")).data.registri[0];
+        const fotos = (await pide("/registri/r1/foto")).data.foto;
+        assert.strictEqual(lista.km, 74);
+        assert.equal(lista.numFoto, fotos.length);
+        assert.equal(fotos.filter((f) => f.tipo === "BOLLA").length, lista.numFotoRitiro);
+        assert.equal(fotos.filter((f) => f.tipo === "FOTO_ENTREGA").length, lista.numFotoConsegna);
       }
     );
   } finally {

@@ -23,7 +23,9 @@ import { getSignedUrlForKey } from "./storage.service.js";
 export const MAX_PAGINA_REMOTA = 200;
 export const MAX_FOTO = 100;
 export const FOTO_URL_SEGUNDOS = 900;
-export const LIMITES_TEXTO = { descrizione: 1000, merce: 300, note: 1000, customer: 150, testoOrigine: 5000 };
+export const LIMITES_TEXTO = { descrizione: 1000, merce: 300, note: 1000, customer: 150, testoOrigine: 5000, urgenza: 40, applicazione: 100, dimensioni: 100, fermata: 150, indirizzo: 300 };
+const MAX_FERMATE = 30;
+const MAX_NUMERO = 100000;
 
 const TIPOS_FOTO = ["BOLLA", "FOTO_ENTREGA"];
 const EXTENSION_FOTO = /\.(webp|jpe?g|pdf)$/i;
@@ -41,6 +43,27 @@ export const sinImportes = (texto) =>
     .map((linea) => linea.replace(CIFRA_CON_MONEDA, "").replace(/€/g, "").trimEnd())
     .join("\n")
     .trim();
+
+// Numero positivo y finito dentro del tope; 0, vacio o invalido = sin dato (la otra app tampoco los toma).
+const numeroOpcional = (valor, { entero = false } = {}) => {
+  const n = Number(valor);
+  if (valor == null || !Number.isFinite(n) || n <= 0 || n > MAX_NUMERO) return null;
+  return entero ? Math.round(n) : Math.round(n * 100) / 100;
+};
+
+// Las paradas como las ve la oficina. Gamonal solo guarda la direccion de cada parada: el nombre del destino (el "Destino" del servicio) va en la ultima.
+const fermateDe = (r) => {
+  const paradas = (r.stops ?? []).filter((s) => s.direccion?.trim()).slice(0, MAX_FERMATE);
+  return paradas.map((s, i) => {
+    const indirizzo = recorta(s.direccion.trim(), LIMITES_TEXTO.indirizzo);
+    const nombre = i === paradas.length - 1 ? String(r.destinazione ?? "").trim() : "";
+    return {
+      magazzino: null,
+      destinazione: nombre && nombre !== indirizzo ? recorta(nombre, LIMITES_TEXTO.fermata) : null,
+      indirizzo,
+    };
+  });
+};
 
 const textoLibre = (valor, max) => recorta(sinImportes(valor), max);
 
@@ -123,6 +146,16 @@ export const aRegistroCondiviso = (r, { da = null, textoLectura = "" } = {}) => 
   const merce = textoLibre(mercanciaDe(r), LIMITES_TEXTO.merce);
   const note = textoLibre(r.comentarios, LIMITES_TEXTO.note);
   const testoOrigine = textoLibre(textoOrigenDe(r, textoLectura), LIMITES_TEXTO.testoOrigine);
+  const km = numeroOpcional(r.kilometros);
+  const urgenza = r.tipoPedido ? recorta(r.tipoPedido, LIMITES_TEXTO.urgenza) : "";
+  const applicazione = r.aplicativo ? recorta(String(r.aplicativo).replace(/_/g, " "), LIMITES_TEXTO.applicazione) : "";
+  const dataRitiro = r.fechaRetiro ? r.fechaRetiro.toISOString() : null;
+  const pesoKg = numeroOpcional(r.mercePesoKg);
+  const dimensioni = r.merceDimensiones?.trim() ? recorta(r.merceDimensiones.trim(), LIMITES_TEXTO.dimensioni) : "";
+  const colli = numeroOpcional(r.merceBultos, { entero: true });
+  const fermate = fermateDe(r);
+  const foto = fotosDe(r.files);
+  const numFotoRitiro = foto.filter((f) => f.tipoArchivo === "BOLLA").length;
   const cliente = r.client?.nombre ? recorta(r.client.nombre, LIMITES_VIVO.cliente) : "";
   const tappe = (r.stops ?? []).map((s) => recorta(s.direccion, LIMITES_VIVO.destino)).filter(Boolean).slice(0, 30);
   const ciudad = r.ciudad ? recorta(r.ciudad, 100) : "";
@@ -153,7 +186,17 @@ export const aRegistroCondiviso = (r, { da = null, textoLectura = "" } = {}) => 
     ...(merce ? { merce } : {}),
     ...(note ? { note } : {}),
     ...(testoOrigine ? { testoOrigine } : {}),
-    numFoto: fotosDe(r.files).length,
+    ...(km ? { km } : {}),
+    ...(urgenza ? { urgenza } : {}),
+    ...(applicazione ? { applicazione } : {}),
+    dataRitiro,
+    ...(pesoKg ? { pesoKg } : {}),
+    ...(dimensioni ? { dimensioni } : {}),
+    ...(colli ? { colli } : {}),
+    ...(fermate.length ? { fermate } : {}),
+    numFoto: foto.length,
+    numFotoRitiro,
+    numFotoConsegna: foto.length - numFotoRitiro,
     aggiornatoAt: r.updatedAt.toISOString(),
   };
 };
@@ -175,6 +218,10 @@ const SELECT_REMOTO = {
   updatedAt: true,
   descripcion: true,
   comentarios: true,
+  kilometros: true,
+  tipoPedido: true,
+  aplicativo: true,
+  fechaRetiro: true,
   mercePesoKg: true,
   merceDimensiones: true,
   merceBultos: true,
