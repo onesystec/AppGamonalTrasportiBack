@@ -1,6 +1,6 @@
 import { AREA_LABELS } from "../constants/areas.js";
 import { prisma } from "../config/prisma.js";
-import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
+import { SIN_ASIGNAR_CORREO } from "../constants/sinAsignar.js";
 import { DEPOT_ORIGIN } from "../constants/depot.js";
 import { primeraParada, recojoDeclarado, SALIDA_DHL_ROMA } from "../constants/salidaPorDefecto.js";
 import { SIN_CLIENTE_NOMBRE } from "../constants/sinAsignar.js";
@@ -8,6 +8,7 @@ import { WORK_PLACES } from "../constants/workPlaces.js";
 import { AppError } from "../utils/AppError.js";
 import { recordAreaKey, recordAreaWhere } from "../utils/areaAccess.js";
 import { romeLocalToDate } from "../utils/romeTime.js";
+import { targaParaCliente } from "../utils/visibilidadCliente.js";
 import { LIMITES_VIVO, recorta } from "./collegamentoVivo.service.js";
 import { TIPO_TEXTO_EXTRA } from "./lecturaTexto.js";
 import { getSignedUrlForKey } from "./storage.service.js";
@@ -139,7 +140,8 @@ export const impostaAree = async (id, areas) => {
 // Un registro tal como lo ve la otra app. Solo datos operativos (ver la nota de arriba). da = { recordRemotoId, ritiro } si el servicio llego por ESTA conexion.
 export const aRegistroCondiviso = (r, { da = null, textoLectura = "" } = {}) => {
   const autista = nombreChofer(r.driver);
-  const targa = r.vehicle?.targa && r.vehicle.targa !== SIN_ASIGNAR_TARGA ? r.vehicle.targa : "";
+  // Solo los vehiculos marcados como visibles para clientes.
+  const targa = targaParaCliente(r.vehicle) ?? "";
   const ritiro = recorta(da?.ritiro || ritiroDe(r), LIMITES_VIVO.ritiro);
   const customer = recorta(clienteFinalDe(r), LIMITES_TEXTO.customer);
   const descrizione = textoLibre(r.descripcion, LIMITES_TEXTO.descrizione);
@@ -243,7 +245,7 @@ const SELECT_REMOTO = {
   },
   files: { where: { tipoArchivo: { in: TIPOS_FOTO } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { tipoArchivo: true, archivoKey: true } },
   driver: { select: { nombre: true, apellido: true, correoElectronico: true } },
-  vehicle: { select: { targa: true } },
+  vehicle: { select: { targa: true, visibleCliente: true } },
   stops: { orderBy: { orden: "asc" }, select: { orden: true, direccion: true, lat: true, lng: true } },
 };
 

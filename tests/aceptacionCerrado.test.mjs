@@ -29,7 +29,7 @@ const { datiAggiornamento } = await import("../src/services/collegamentoInvio.se
 
 describe("aceptación del chofer: solo se exige con el servicio abierto (reglas puras)", () => {
   const chofer = { cargo: "CHOFER" };
-  const vehicle = { targa: "GA111AA" };
+  const vehicle = { targa: "GA111AA", visibleCliente: true };
 
   test("abierto y sin aceptar: bloquea al chofer", () => {
     for (const estado of ["IN_SOSPESO", "RITIRATO", "IN_CONSEGNA"]) {

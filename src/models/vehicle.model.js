@@ -43,4 +43,8 @@ export const updateVehicleById = (id, data) => prisma.vehiculo.update({ where: {
 export const setVehiclesMostrarEnMapa = (ids, mostrarEnMapa) =>
   prisma.vehiculo.updateMany({ where: { id: { in: ids } }, data: { mostrarEnMapa } });
 
+// Que vehiculos ven los clientes (ver utils/visibilidadCliente.js).
+export const setVehiclesVisibleCliente = (ids, visibleCliente) =>
+  prisma.vehiculo.updateMany({ where: { id: { in: ids } }, data: { visibleCliente } });
+
 export const deleteVehicleById = (id) => prisma.vehiculo.delete({ where: { id } });

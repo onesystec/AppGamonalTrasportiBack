@@ -13,7 +13,8 @@ import { paradasDelGiro, parseMercancia, parseServicioTexto } from "./servicioTe
 import { etiquetasDeGiro } from "../utils/paradaGiro.js";
 import { leerTextoExtra } from "./lecturaTexto.service.js";
 import { avisarServicioDirecto, crearServicioDirecto, intentarServicioDirecto } from "./servicioDirecto.service.js";
-import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
+import { SIN_ASIGNAR_CORREO } from "../constants/sinAsignar.js";
+import { targaParaCliente } from "../utils/visibilidadCliente.js";
 import { ETIQUETAS_APP } from "../constants/etiquetasApp.js";
 import { notificaEsitoSolicitud } from "./collegamentoInvio.service.js";
 
@@ -29,7 +30,7 @@ const PERSON = { select: { id: true, nombre: true, apellido: true } };
 const RECORD_ASIGNADO = {
   select: {
     aplicativo: true,
-    vehicle: { select: { targa: true } },
+    vehicle: { select: { targa: true, visibleCliente: true } },
     driver: { select: { nombre: true, apellido: true, correoElectronico: true } },
     files: { where: { tipoArchivo: "BOLLA" }, orderBy: { createdAt: "asc" }, select: { id: true, archivoKey: true } },
   },
@@ -48,7 +49,7 @@ const asignadoDto = (record, { verFotos = false } = {}) =>
     ? {
         aplicativo: record.aplicativo ?? null,
         // Un servicio directo que la oficina todavia no asigno lleva las fichas internas "Sin asignar": el cliente lo ve como sin chofer ni targa.
-        targa: record.vehicle?.targa && record.vehicle.targa !== SIN_ASIGNAR_TARGA ? record.vehicle.targa : null,
+        targa: targaParaCliente(record.vehicle),
         chofer: record.driver && record.driver.correoElectronico !== SIN_ASIGNAR_CORREO ? personName(record.driver) : null,
         bollas: verFotos ? (record.files?.length ?? 0) : 0,
       }

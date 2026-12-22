@@ -22,6 +22,7 @@ import {
   registerKmForActor,
   listCurrentServicesForActor,
   setMapaVisibilityForActor,
+  setClienteVisibilityForActor,
   syncVehiclesFromVelocityFleetForActor,
   resendAreaCEntryNoticeForActor,
   updateAreaCEntryForActor,
@@ -50,6 +51,10 @@ export const listLivePositions = asyncHandler(async (req, res) => {
 // ficha en la app (ver syncVehiclesFromVelocityFleetForActor) - boton en Vehiculos.
 export const listCurrentServices = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: { vehiculos: await listCurrentServicesForActor() } });
+});
+
+export const setClienteVisibility = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: await setClienteVisibilityForActor(req.body) });
 });
 
 export const setMapaVisibility = asyncHandler(async (req, res) => {

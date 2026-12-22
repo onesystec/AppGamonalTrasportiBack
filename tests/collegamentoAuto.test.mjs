@@ -97,7 +97,7 @@ describe("App collegate: servicios directo al Registro (base local + Piazza simu
     owner = await mk("OWNER", "owner@t.it", "Olga");
     choferA = await mk("CHOFER", "chofer@t.it", "Carlos");
     ownerToken = signToken({ sub: owner.id });
-    vehA = await prisma.vehiculo.create({ data: { targa: "GA111AA", modelo: "Ducato", area: "DHL" } });
+    vehA = await prisma.vehiculo.create({ data: { targa: "GA111AA", modelo: "Ducato", area: "DHL", visibleCliente: true } });
     const cliente = await prisma.client.create({ data: { nombre: "Piazza Spedizioni" } });
     // "Piazza": guarda lo que recibe.
     piazza = createServer((req, res) => {
@@ -232,7 +232,7 @@ describe("App collegate: servicios directo al Registro (base local + Piazza simu
     const choferB = await prisma.user.create({
       data: { nombre: "Fabio", apellido: "Test", area: "DHL", cargo: "CHOFER", fechaNacimiento: new Date("1985-01-01"), numeroCelular: "3331234567", correoElectronico: "fabio@t.it", password: "x" },
     });
-    const vehB = await prisma.vehiculo.create({ data: { targa: "GB222BB", modelo: "Transit", area: "DHL" } });
+    const vehB = await prisma.vehiculo.create({ data: { targa: "GB222BB", modelo: "Transit", area: "DHL", visibleCliente: true } });
     for (const [body, autista, targa] of [
       [{ driverId: choferA.id }, "Carlos Test", null],
       [{ driverId: choferB.id, vehicleId: vehB.id }, "Fabio Test", null],

@@ -294,6 +294,9 @@ model Vehiculo {
   // Si el vehiculo se ve en el Mapa (posicion de Velocity Fleet). La cuenta de Velocity trae tambien vehiculos de otras empresas (UNIVEX...): los
   // que se importan solos nacen ocultos y el Admin activa a mano los que quiera ver. Ocultarlo NO apaga los avisos de Area C ni de velocidad.
   mostrarEnMapa         Boolean            @default(true)
+  // Si las empresas cliente (su portal) y las apps conectadas pueden ver este vehiculo: su targa y su posicion. Nace apagado: el Admin o
+  // Responsable marca uno por uno los que se pueden ver (ver utils/visibilidadCliente.js).
+  visibleCliente        Boolean            @default(false)
   empresa               EmpresaVehiculo    @default(GAMONAL)
   // Enlace con GMNL Logistic, la fuente principal de la flota (ver hubSync.service.js): id del vehiculo en el hub.
   hubId                 Int?               @unique

@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_NOMBRE, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { AppError } from "../utils/AppError.js";
+import { sinVehiculoOculto, targasVisiblesCliente } from "../utils/visibilidadCliente.js";
 import { allSeguimiento } from "./cliente.service.js";
 import { filtrarParaOficina } from "./seguimiento.service.js";
 
@@ -89,13 +90,15 @@ export const serviziInCorso = async (riga) => {
   const ultimaParada = new Map();
   for (const p of paradas) if (esDireccionUtil(p.direccion)) ultimaParada.set(p.recordId, p.direccion);
 
+  // La targa y la posicion, solo de los vehiculos marcados como visibles para clientes.
+  const targas = await targasVisiblesCliente();
   const servizi = [];
   for (const s of lista) {
     try {
       const destino = esDireccionUtil(s.destino) ? s.destino : ultimaParada.get(s.id);
       // Sin ninguna direccion que la otra app pueda ubicar, el servicio no se manda (no tendria recorrido que dibujar).
       if (!destino || !s.etaPlan) continue;
-      servizi.push(aServizioVivo(s, { da: porRecord.get(s.id) ?? null, destino }));
+      servizi.push(aServizioVivo(sinVehiculoOculto(s, targas), { da: porRecord.get(s.id) ?? null, destino }));
     } catch (err) {
       // Un servicio con datos raros no tira a los demas.
       console.error("[collegamenti] servicio omitido en /vivo:", err.message);

@@ -72,6 +72,12 @@ export const mapaVisibilidadSchema = z.object({
   mostrarEnMapa: z.boolean(),
 });
 
+// Marcar o desmarcar que vehiculos pueden ver los clientes (targa y posicion).
+export const clienteVisibilidadSchema = z.object({
+  ids: z.array(z.string().uuid("Id invalido")).min(1, "Elige al menos un vehiculo").max(1000),
+  visibleCliente: z.boolean(),
+});
+
 export const idParamSchema = z.object({
   id: z.string().uuid("Id invalido"),
 });

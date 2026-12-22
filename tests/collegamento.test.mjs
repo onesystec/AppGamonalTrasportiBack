@@ -67,7 +67,7 @@ const esquemaVivo = z.object({
 const { decryptSecret, encryptSecret } = await import("../src/utils/secretBox.js");
 
 describe("collegamento: piezas puras", () => {
-  const rec = (estado, driver = { nombre: "Ana", apellido: "Rossi", correoElectronico: "a@x.it" }, targa = "AB123CD") => ({ estado, driver, vehicle: { targa } });
+  const rec = (estado, driver = { nombre: "Ana", apellido: "Rossi", correoElectronico: "a@x.it" }, targa = "AB123CD") => ({ estado, driver, vehicle: { targa, visibleCliente: true } });
 
   test("avisa solo estado, nombre del chofer y targa (nada mas)", () => {
     const d = datiAggiornamento({ ...rec("RITIRATO"), precio: 99, driver: { nombre: "Ana", apellido: "Rossi", correoElectronico: "a@x.it", numeroCelular: "123" } });
@@ -407,7 +407,7 @@ describe("collegamento: protocolo completo (base local + Piazza simulada)", { sk
   });
 
   test("aceptar: Piazza recibe ACCETTATO y luego estado/chofer/targa (solo eso); no se repite si nada cambio", async () => {
-    const veh = await prisma.vehiculo.create({ data: { targa: "GA111AA", modelo: "Ducato", area: "DHL" } });
+    const veh = await prisma.vehiculo.create({ data: { targa: "GA111AA", modelo: "Ducato", area: "DHL", visibleCliente: true } });
     const chofer = await prisma.user.create({
       data: { nombre: "Carlos", apellido: "Perez", area: "DHL", cargo: "CHOFER", fechaNacimiento: new Date("1985-01-01"), numeroCelular: "55512345", correoElectronico: "carlos@test.it", password: "x" },
     });
@@ -629,6 +629,7 @@ describe("collegamento: protocolo completo (base local + Piazza simulada)", { sk
       id, codigo: `C-${id}`, estado, destino: `Destino ${id}`, etaPlan: eta, tipoLabel: "Extra Piazza", cliente: "Cliente X", vehiculo: "AA000AA",
       chofer: { id: "d1", nombre: "Marta Lopez", telefono: "555-000" }, gps: null, pagos: 123, precioKm: 0.5, documentos: ["x"], ...extra,
     });
+    await prisma.vehiculo.create({ data: { targa: "AA000AA", modelo: "Ducato", area: "DHL", visibleCliente: true } });
     await cargarSeguimiento([
       base(record.id, "IN_CONSEGNA", "2026-11-20T09:00:00Z", { gps: { fuente: "VEHICULO", lat: 45.46, lng: 9.19, rumbo: 90, velocidad: 40, motor: true, actualizada: "2026-11-20T08:55:00.000Z" } }),
       base("propio-1", "RITIRATO", "2026-11-20T08:00:00Z", { chofer: { id: "d2", nombre: "Sin asignar", telefono: null }, vehiculo: "SIN-ASIGNAR", cliente: null }),

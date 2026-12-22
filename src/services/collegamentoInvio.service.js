@@ -1,8 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { targaParaCliente } from "../utils/visibilidadCliente.js";
 import { lookup } from "node:dns/promises";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
-import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
+import { SIN_ASIGNAR_CORREO } from "../constants/sinAsignar.js";
 import { OPEN_STATES } from "../models/compactado.model.js";
 import { AppError } from "../utils/AppError.js";
 import { hostPrivato } from "../utils/codiceCollegamento.js";
@@ -113,7 +114,7 @@ export const datiAggiornamento = (record) => ({
   estado: record.estado,
   autista: nomePersona(record.driver),
   // Mientras el servicio abierto espera que el chofer acepte, la targa todavia no esta confirmada.
-  targa: !(OPEN_STATES.includes(record.estado) && ["PENDIENTE", "VEHICULO_PENDIENTE"].includes(record.aceptacionChofer)) && record.vehicle?.targa && record.vehicle.targa !== SIN_ASIGNAR_TARGA ? record.vehicle.targa : null,
+  targa: !(OPEN_STATES.includes(record.estado) && ["PENDIENTE", "VEHICULO_PENDIENTE"].includes(record.aceptacionChofer)) ? targaParaCliente(record.vehicle) : null,
 });
 
 // Campo por campo (Postgres guarda el JSON con otro orden de claves, asi que no sirve comparar el texto).
@@ -122,7 +123,7 @@ export const stessiDati = (a, b) => Boolean(a && b) && a.estado === b.estado && 
 const INCLUDE_SYNC = {
   collegamento: true,
   empresa: { include: { collegamento: true } },
-  record: { select: { id: true, estado: true, aceptacionChofer: true, driver: { select: { nombre: true, apellido: true, correoElectronico: true } }, vehicle: { select: { targa: true } } } },
+  record: { select: { id: true, estado: true, aceptacionChofer: true, driver: { select: { nombre: true, apellido: true, correoElectronico: true } }, vehicle: { select: { targa: true, visibleCliente: true } } } },
 };
 
 // Una solicitud desconectada solo puede usar una conexión aprobada con la misma ficha.

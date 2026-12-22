@@ -38,7 +38,7 @@ const registro = (extra = {}) => ({
   updatedAt: new Date("2026-12-10T08:30:00Z"),
   client: { nombre: "DHL" },
   driver: { nombre: "José", apellido: "Guizado", correoElectronico: "jose@x.it" },
-  vehicle: { targa: "CV627GV" },
+  vehicle: { targa: "CV627GV", visibleCliente: true },
   stops: [{ direccion: "Milano Linate" }, { direccion: "Via Italia 9, 20900 Monza MB" }],
   // Campos economicos y personales que NUNCA deben salir aunque lleguen en la fila:
   precioKm: 1.2,
