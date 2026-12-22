@@ -4,7 +4,7 @@ import { CLIENTE_RETRASO_MAX_MIN } from "../constants/clientes.js";
 import { env } from "../config/env.js";
 import { AppError } from "../utils/AppError.js";
 import { recordAreaWhere } from "../utils/areaAccess.js";
-import { esTargaVisible, sinVehiculoOculto, targaParaCliente, targasVisiblesCliente } from "../utils/visibilidadCliente.js";
+import { esTargaVisible, sinVehiculoOculto, targaParaCliente, targasVisiblesDe } from "../utils/visibilidadCliente.js";
 import { cachedResponse } from "../utils/responseCache.js";
 import { romeDay } from "../utils/romeTime.js";
 import { calculateRoute } from "./routing.service.js";
@@ -17,7 +17,7 @@ import { esMedtronic } from "../utils/aortic.js";
 // Un servicio directo que la oficina todavia no asigno lleva las fichas internas "Sin asignar": el cliente lo ve sin chofer ni targa.
 const choferVisible = (driver) => Boolean(driver) && driver.correoElectronico !== SIN_ASIGNAR_CORREO;
 
-// La targa y la posicion de un vehiculo solo se ven si la oficina lo marco como visible para clientes (utils/visibilidadCliente.js).
+// La targa y la posicion de un vehiculo solo se ven si la oficina lo marco para ese usuario (utils/visibilidadCliente.js).
 // Lo que ve un usuario CLIENTE: solo lectura y SIEMPRE los servicios de su alcance: los de su empresa (User.clienteId) y/o los de las
 // spedizioni (areas de servicio) que el Admin le marco (User.clienteAreas). Ve todos los servicios de ese alcance, no uno solo.
 //  - Del chofer solo se ve la targa del vehiculo: nunca su telefono. Su nombre y el Milano/Roma asignado (aplicativo) se ven en el historial de
@@ -73,7 +73,7 @@ const ESTADO_LABEL = {
 export const allSeguimiento = () =>
   cachedResponse("cliente-seguimiento", SEGUIMIENTO_TTL_MS, () => getSeguimiento({ cargo: "OWNER" }), { small: true });
 
-// Mapa "En Vivo": la posicion de los vehiculos visibles en el Mapa de la oficina Y marcados como visibles para clientes, solo con lo que hace falta para
+// Mapa "En Vivo": la posicion de los vehiculos visibles en el Mapa de la oficina Y marcados para este usuario, solo con lo que hace falta para
 // dibujarlos: targa, posicion, movimiento y hora. Sin chofer, servicio ni cliente: una furgoneta lleva paquetes de varios clientes. Una sola
 // lectura compartida entre todos los que miran a la vez (cada una consulta al GPS).
 const EN_VIVO_TTL_MS = 20 * 1000;
@@ -81,7 +81,7 @@ const EN_VIVO_TTL_MS = 20 * 1000;
 export const getEnVivoCliente = async (user) => {
   requireModulo(user, "EN_VIVO");
   const positions = await cachedResponse("cliente-en-vivo", EN_VIVO_TTL_MS, () => listVehicleLivePositionsForActor(), { small: true });
-  const visibles = await targasVisiblesCliente();
+  const visibles = await targasVisiblesDe(user.clienteVehiculos);
   return {
     generadoAt: new Date().toISOString(),
     vehiculos: positions.filter((p) => esTargaVisible(p.targa, visibles)).map((p) => ({
@@ -115,7 +115,7 @@ export const getDisponibilidadCliente = async (user, { desde, hasta } = {}) => {
   const libres = Object.fromEntries(
     full.dias.map((day) => [day, full.choferes.filter((c) => (c.dias[day] ?? []).every((i) => i.pendiente)).length])
   );
-  const visibles = await targasVisiblesCliente();
+  const visibles = await targasVisiblesDe(user.clienteVehiculos);
   return {
     desde: full.desde,
     hasta: full.hasta,
@@ -167,7 +167,7 @@ export const getSeguimientoCliente = async (user) => {
   const conMapa = user.clienteModulos.includes("MAPA");
   const conChofer = user.clienteModulos.includes("CHOFER");
   const { servicios, generadoAt } = await allSeguimiento();
-  const visibles = await targasVisiblesCliente();
+  const visibles = await targasVisiblesDe(user.clienteVehiculos);
   const enCamino = servicios.filter((s) => enAlcance(user, s) && esVisibleParaCliente(s)).map((s) => toClienteServicio(sinVehiculoOculto(s, visibles), { conMapa, conChofer }));
 
   const now = Date.now();
@@ -180,7 +180,7 @@ export const getSeguimientoCliente = async (user) => {
       codigo: true,
       eta: true,
       destinazione: true,
-      vehicle: { select: { targa: true, visibleCliente: true } },
+      vehicle: { select: { targa: true } },
       ...(conChofer ? { driver: { select: { nombre: true, apellido: true, correoElectronico: true } } } : {}),
     },
     orderBy: { eta: "asc" },
@@ -193,7 +193,7 @@ export const getSeguimientoCliente = async (user) => {
     programados: programados.map((r) => ({
       id: r.id,
       codigo: r.codigo,
-      targa: targaParaCliente(r.vehicle),
+      targa: targaParaCliente(r.vehicle, visibles),
       chofer: conChofer ? (choferVisible(r.driver) ? `${r.driver.nombre} ${r.driver.apellido}`.trim() : null) : undefined,
       destino: r.destinazione,
       etaPlan: r.eta.toISOString(),
@@ -230,7 +230,7 @@ export const listServiciosCliente = async (user, { month } = {}) => {
       spedizzione: true,
       extrasPiazzaZona: true,
       client: { select: { nombre: true } },
-      vehicle: { select: { targa: true, visibleCliente: true } },
+      vehicle: { select: { targa: true } },
       driver: { select: { nombre: true, apellido: true, correoElectronico: true } },
       stops: { orderBy: { orden: "asc" }, select: { direccion: true } },
       files: { where: { tipoArchivo: { in: FOTO_TIPOS } }, select: { id: true, tipoArchivo: true } },
@@ -239,6 +239,7 @@ export const listServiciosCliente = async (user, { month } = {}) => {
     take: 1500,
   });
   const verFotos = user.clienteModulos.includes("FOTOS");
+  const visibles = await targasVisiblesDe(user.clienteVehiculos);
   return {
     month: m,
     servicios: rows
@@ -249,7 +250,7 @@ export const listServiciosCliente = async (user, { month } = {}) => {
         fecha: r.fechaServicio.toISOString(),
         estado: r.estado,
         estadoLabel: ESTADO_LABEL[r.estado] ?? r.estado,
-        targa: targaParaCliente(r.vehicle),
+        targa: targaParaCliente(r.vehicle, visibles),
         chofer: choferVisible(r.driver) ? `${r.driver.nombre} ${r.driver.apellido}`.trim() : null,
         aplicativo: r.aplicativo ?? null,
         shipment: r.shipment ?? null,
@@ -291,7 +292,7 @@ export const getCambiosCliente = async (user, recordId) => {
     take: 100,
     select: { id: true, campo: true, anterior: true, nuevo: true, editorNombre: true, createdAt: true },
   });
-  const visibles = await targasVisiblesCliente();
+  const visibles = await targasVisiblesDe(user.clienteVehiculos);
   return { cambios: filas.map((f) => ocultaTargaDeCambio(f, visibles)).filter(Boolean).map((f) => ({ id: f.id, campo: f.campo, anterior: f.anterior, nuevo: f.nuevo, editor: f.editorNombre, fecha: f.createdAt.toISOString() })) };
 };
 
@@ -313,7 +314,7 @@ export const getActividadCliente = async (user) => {
   const idsCambios = [...new Set(cambiosRecientes.map((c) => c.recordId))];
   const deAlcance = idsCambios.length ? await prisma.record.findMany({ where: { AND: [scope, { id: { in: idsCambios } }] }, select: SELECT }) : [];
   const porId = new Map(deAlcance.map((r) => [r.id, r]));
-  const visibles = await targasVisiblesCliente();
+  const visibles = await targasVisiblesDe(user.clienteVehiculos);
 
   const base = (r) => ({ recordId: r.id, codigo: r.shipment || r.codigo, cliente: r.client?.nombre ?? null, spedizzione: r.spedizzione ?? null, zona: r.extrasPiazzaZona ?? null });
   const eventos = [
@@ -362,7 +363,7 @@ export const getRutaCliente = async (user, id) => {
   const s = servicios.find((x) => x.id === id && enAlcance(user, x) && esVisibleParaCliente(x));
   if (!s) throw new AppError("Servizio non trovato", 404);
   // De un vehiculo no visible no hay posicion, asi que tampoco recorrido.
-  return rutaParaServicio(sinVehiculoOculto(s, await targasVisiblesCliente()));
+  return rutaParaServicio(sinVehiculoOculto(s, await targasVisiblesDe(user.clienteVehiculos)));
 };
 
 // s: un servicio del seguimiento (con su gps y las coordenadas de su parada final).

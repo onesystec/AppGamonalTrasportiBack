@@ -2,7 +2,7 @@ import { CLIENTE_RETRASO_MAX_MIN } from "../constants/clientes.js";
 import { prisma } from "../config/prisma.js";
 import { recordAreaKey, recordAreaWhere } from "../utils/areaAccess.js";
 import { romeHHMM } from "../utils/romeTime.js";
-import { esTargaVisible, targaParaCliente, targasVisiblesCliente } from "../utils/visibilidadCliente.js";
+import { esTargaVisible, targasVisiblesDe } from "../utils/visibilidadCliente.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
 
 // Avisos al celular de los usuarios de una empresa cliente (casilla AVISOS), en italiano: cuando su servicio sale, cuando se atrasa (en camino, o ya pasada
@@ -19,7 +19,7 @@ const hora = (iso) => (iso ? romeHHMM(new Date(iso)) : null);
 const duracion = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`);
 
 // servicios: los viajes en camino que calcula getSeguimiento (con clienteId). retrasoAvisoMin: desde cuantos minutos de atraso se avisa.
-export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5 } = {}) => {
+export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5, enviar = sendPushToUserIds } = {}) => {
   // Destinatarios: usuarios cliente activos con la casilla de avisos, ligados a una empresa y/o a spedizioni (areas).
   const users = await prisma.user.findMany({
     where: {
@@ -28,7 +28,7 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
       clienteModulos: { has: "AVISOS" },
       OR: [{ clienteId: { not: null } }, { clienteAreas: { isEmpty: false } }],
     },
-    select: { id: true, clienteId: true, clienteAreas: true },
+    select: { id: true, clienteId: true, clienteAreas: true, clienteVehiculos: true },
   });
   if (!users.length) return;
   // A quien le toca un servicio: los de su empresa y los que siguen su spedizione.
@@ -42,7 +42,7 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
   const alcance = [...(empresas.length ? [{ clientId: { in: empresas } }] : []), ...(areas.length ? [recordAreaWhere({ cargo: "ADMIN", areasPermitidas: areas })] : [])];
   const entregadosRaw = await prisma.record.findMany({
     where: { AND: [{ OR: alcance }, { estado: "CONSEGNATO", updatedAt: { gte: new Date(now - ENTREGADO_RECIENTE_MS) } }] },
-    select: { id: true, codigo: true, clientId: true, spedizzione: true, extrasPiazzaZona: true, vehicle: { select: { targa: true, visibleCliente: true } } },
+    select: { id: true, codigo: true, clientId: true, spedizzione: true, extrasPiazzaZona: true, vehicle: { select: { targa: true } } },
   });
   const entregados = entregadosRaw
     .map((r) => ({ ...r, destinatarios: recipientsOf(r.clientId, recordAreaKey(r)) }))
@@ -57,7 +57,7 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
         { estado: { in: ["IN_SOSPESO", "RITIRATO", "IN_CONSEGNA"] }, llegadaGpsAt: null, etaPendiente: false, eta: { lt: new Date(now - retrasoAvisoMin * MIN_MS), gte: new Date(now - CLIENTE_RETRASO_MAX_MIN * MIN_MS) } },
       ],
     },
-    select: { id: true, codigo: true, eta: true, clientId: true, spedizzione: true, extrasPiazzaZona: true, vehicle: { select: { targa: true, visibleCliente: true } } },
+    select: { id: true, codigo: true, eta: true, clientId: true, spedizzione: true, extrasPiazzaZona: true, vehicle: { select: { targa: true } } },
   });
   const atrasados = atrasadosRaw
     .filter((r) => !enCaminoIds.has(r.id))
@@ -70,18 +70,15 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
   const visto = new Map(previos.map((a) => [`${a.recordId}:${a.tipo}`, a]));
   const has = (id, tipo) => visto.has(`${id}:${tipo}`);
 
-  const visibles = await targasVisiblesCliente();
   const avisos = []; // { recordId, tipo, valor, destinatarios, title, body }
   for (const s of enCamino) {
-    // La matricula solo se nombra si el vehiculo es visible para clientes.
-    const targa = esTargaVisible(s.vehiculo, visibles) ? s.vehiculo : "";
-    const base = { recordId: s.id, destinatarios: recipientsOf(s.clienteId, s.tipo) };
+    const base = { recordId: s.id, destinatarios: recipientsOf(s.clienteId, s.tipo), targa: s.vehiculo };
     if (!has(s.id, "SALIDA")) {
       avisos.push({
         ...base,
         tipo: "SALIDA",
         title: "Il tuo servizio è partito",
-        body: `${s.codigo}${targa ? ` (${targa})` : ""} è in viaggio${s.llegadaEstimada ? `. Arrivo stimato: ${hora(s.llegadaEstimada)}` : ""}.`,
+        body: (targa) => `${s.codigo}${targa} è in viaggio${s.llegadaEstimada ? `. Arrivo stimato: ${hora(s.llegadaEstimada)}` : ""}.`,
       });
     }
     const retraso = Math.max(0, s.retrasoMin ?? 0);
@@ -92,11 +89,11 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
         tipo: "RETRASO",
         valor: retraso,
         title: "Il tuo servizio arriverà in ritardo",
-        body: `${s.codigo}${targa ? ` (${targa})` : ""} arriverà con circa ${duracion(retraso)} di ritardo${s.llegadaEstimada ? `, alle ${hora(s.llegadaEstimada)}` : ""}.`,
+        body: (targa) => `${s.codigo}${targa} arriverà con circa ${duracion(retraso)} di ritardo${s.llegadaEstimada ? `, alle ${hora(s.llegadaEstimada)}` : ""}.`,
       });
     }
     if (s.llego && !has(s.id, "LLEGADA")) {
-      avisos.push({ ...base, tipo: "LLEGADA", title: "Il tuo servizio è arrivato", body: `${s.codigo}${targa ? ` (${targa})` : ""} è arrivato a destinazione${s.llegoAt ? ` alle ${hora(s.llegoAt)}` : ""}.` });
+      avisos.push({ ...base, tipo: "LLEGADA", title: "Il tuo servizio è arrivato", body: (targa) => `${s.codigo}${targa} è arrivato a destinazione${s.llegoAt ? ` alle ${hora(s.llegoAt)}` : ""}.` });
     }
   }
   for (const r of atrasados) {
@@ -105,10 +102,11 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
     avisos.push({
       recordId: r.id,
       destinatarios: r.destinatarios,
+      targa: r.vehicle?.targa,
       tipo: "RETRASO",
       valor: min,
       title: "Servizio in ritardo",
-      body: `${r.codigo}${targaParaCliente(r.vehicle) ? ` (${r.vehicle.targa})` : ""} non è ancora arrivato: l'ETA delle ${hora(r.eta)} è passata da ${duracion(min)}.`,
+      body: (targa) => `${r.codigo}${targa} non è ancora arrivato: l'ETA delle ${hora(r.eta)} è passata da ${duracion(min)}.`,
     });
   }
   const llegaron = new Set(avisos.filter((a) => a.tipo === "LLEGADA").map((a) => a.recordId));
@@ -119,10 +117,11 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
     avisos.push({
       recordId: r.id,
       destinatarios: r.destinatarios,
+      targa: r.vehicle?.targa,
       tipo: "ENTREGA",
       silencioso: yaAvisadoLlegada,
       title: "Servizio consegnato",
-      body: `${r.codigo}${targaParaCliente(r.vehicle) ? ` (${r.vehicle.targa})` : ""} è stato consegnato.`,
+      body: (targa) => `${r.codigo}${targa} è stato consegnato.`,
     });
   }
 
@@ -134,11 +133,22 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
       update: { valor: a.valor ?? null },
     });
   }
-  await Promise.allSettled(
-    avisos
-      .filter((a) => !a.silencioso)
-      .map((a) => sendPushToUserIds(a.destinatarios, { title: a.title, body: a.body, data: { type: "cliente-servicio", recordId: a.recordId, aviso: a.tipo.toLowerCase() } }))
-  );
+  // La matricula solo se nombra a quien tiene marcado ese vehiculo: cada aviso sale en dos grupos, con y sin ella.
+  const targasDe = new Map();
+  for (const u of users) targasDe.set(u.id, await targasVisiblesDe(u.clienteVehiculos));
+  const envios = avisos
+    .filter((a) => !a.silencioso)
+    .flatMap((a) => {
+      const conTarga = a.destinatarios.filter((id) => esTargaVisible(a.targa, targasDe.get(id)));
+      const sinTarga = a.destinatarios.filter((id) => !conTarga.includes(id));
+      return [
+        [conTarga, ` (${a.targa})`],
+        [sinTarga, ""],
+      ]
+        .filter(([ids]) => ids.length)
+        .map(([ids, targa]) => enviar(ids, { title: a.title, body: a.body(targa), data: { type: "cliente-servicio", recordId: a.recordId, aviso: a.tipo.toLowerCase() } }));
+    });
+  await Promise.allSettled(envios);
 
   await prisma.avisoCliente.deleteMany({ where: { createdAt: { lt: new Date(now - GUARDAR_DIAS * 24 * 60 * MIN_MS) } } }).catch(() => {});
 };

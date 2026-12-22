@@ -73,7 +73,7 @@ const invalidatingAuthCache = (id, writePromise) => {
 };
 
 // passwordChangedAt solo lo necesita authenticate (para cerrar sesiones viejas): se pide aparte para que no viaje en las respuestas.
-const AUTH_USER_SELECT = { ...SAFE_USER_SELECT, passwordChangedAt: true };
+const AUTH_USER_SELECT = { ...SAFE_USER_SELECT, passwordChangedAt: true, clienteVehiculos: true };
 
 export const findUserByIdForAuth = async (id) => {
   const cached = authCache.get(id);
@@ -292,3 +292,7 @@ export const updateUserGpsRespaldo = (id, permitido) =>
       select: SAFE_USER_SELECT,
     })
   );
+
+// Vehiculos que ve un usuario cliente (se marca en "Acceso clientes").
+export const setClienteVehiculos = (id, clienteVehiculos) =>
+  invalidatingAuthCache(id, prisma.user.update({ where: { id }, data: { clienteVehiculos }, select: { id: true } }));

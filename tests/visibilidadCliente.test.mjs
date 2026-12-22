@@ -1,4 +1,4 @@
-// Que vehiculos ven las empresas cliente y las apps conectadas: solo los marcados en Vehiculos. Sin base: se simula prisma.
+// Que vehiculos ven cada usuario cliente y cada app conectada: solo los de su lista (Acceso clientes). Sin base: se simula prisma.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -17,12 +17,13 @@ Object.assign(process.env, {
 });
 
 const { prisma } = await import("../src/config/prisma.js");
-const { sinVehiculoOculto, targaParaCliente, targasVisiblesCliente } = await import("../src/utils/visibilidadCliente.js");
+const { sinVehiculoOculto, targaParaCliente, targasVisiblesDe } = await import("../src/utils/visibilidadCliente.js");
 const { getCambiosCliente, listServiciosCliente, toClienteServicio } = await import("../src/services/cliente.service.js");
 const { aServizioVivo } = await import("../src/services/collegamentoVivo.service.js");
 const { aRegistroCondiviso } = await import("../src/services/collegamentoRegistri.service.js");
 const { datiAggiornamento } = await import("../src/services/collegamentoInvio.service.js");
-const { clienteVisibilidadSchema } = await import("../src/validators/vehicle.validator.js");
+const { vehiculosClienteSchema } = await import("../src/validators/vehiculosCliente.validator.js");
+const { processClienteAvisos } = await import("../src/services/clienteAvisos.service.js");
 
 const conPrisma = async (mocks, fn) => {
   const antes = mocks.map(([modelo, metodo]) => [modelo, metodo, prisma[modelo][metodo]]);
@@ -33,19 +34,22 @@ const conPrisma = async (mocks, fn) => {
     for (const [modelo, metodo, original] of antes) prisma[modelo][metodo] = original;
   }
 };
-const flota = (...targas) => ["vehiculo", "findMany", async ({ where }) => (assert.deepEqual(where, { visibleCliente: true }), targas.map((targa) => ({ targa })))];
-const oculto = { targa: "ZZ999ZZ", visibleCliente: false };
-const visible = { targa: "GA111AA", visibleCliente: true };
+// Ids de vehiculo -> targa. Cada cliente y cada app tienen su lista de ids.
+const TARGAS = { v1: "GA 111 AA", v2: "ZZ999ZZ" };
+const flota = () => ["vehiculo", "findMany", async ({ where }) => where.id.in.filter((id) => TARGAS[id]).map((id) => ({ id, targa: TARGAS[id] }))];
+const oculto = { targa: "ZZ999ZZ" };
+const visible = { targa: "GA111AA" };
 const gps = { fuente: "VEHICULO", lat: 45.46, lng: 9.19, actualizada: "2026-12-20T08:55:00.000Z" };
 const seguimiento = (vehiculo) => ({ id: "s1", codigo: "C1", estado: "IN_CONSEGNA", destino: "Via Roma 1", etaPlan: "2026-12-20T09:00:00Z", vehiculo, gps, sinGps: true, chofer: { nombre: "Marta" } });
 
-test("sin marcar no se ve: ni targa ni posicion", async () => {
-  assert.equal(targaParaCliente(oculto), null);
-  assert.equal(targaParaCliente({ targa: "GA111AA" }), null);
-  assert.equal(targaParaCliente(visible), "GA111AA");
-  assert.equal(targaParaCliente({ targa: "SIN-ASIGNAR", visibleCliente: true }), null);
-  await conPrisma([flota("GA 111 AA")], async () => {
-    const visibles = await targasVisiblesCliente();
+test("lo que no esta en la lista no se ve: ni targa ni posicion", async () => {
+  await conPrisma([flota()], async () => {
+    const visibles = await targasVisiblesDe(["v1"]);
+    assert.equal(targaParaCliente(oculto, visibles), null);
+    assert.equal(targaParaCliente(visible, visibles), "GA111AA");
+    assert.equal(targaParaCliente({ targa: "SIN-ASIGNAR" }, new Set(["SIN-ASIGNAR"])), null);
+    assert.equal((await targasVisiblesDe([])).size, 0);
+    assert.equal((await targasVisiblesDe(undefined)).size, 0);
     const portal = (v) => toClienteServicio(sinVehiculoOculto(seguimiento(v), visibles), { conMapa: true });
     assert.equal(portal("ZZ999ZZ").targa, null);
     assert.equal(portal("ZZ999ZZ").posicion, null);
@@ -58,35 +62,63 @@ test("sin marcar no se ve: ni targa ni posicion", async () => {
   });
 });
 
-test("app conectada: ni en los registros ni en los avisos sale la targa de un vehiculo oculto", () => {
+test("app conectada: ni en los registros ni en los avisos sale la targa de un vehiculo que no esta en su lista", () => {
   const fila = { id: "r1", codigo: "c", estado: "CONSEGNATO", fechaServicio: new Date(), eta: new Date(), updatedAt: new Date(), destinazione: "d", spedizzione: "DHL", vehicle: oculto };
-  assert.equal(aRegistroCondiviso(fila).targa, undefined);
-  assert.equal(aRegistroCondiviso({ ...fila, vehicle: visible }).targa, "GA111AA");
-  assert.equal(datiAggiornamento({ estado: "RITIRATO", vehicle: oculto }).targa, null);
+  const visibles = new Set(["GA111AA"]);
+  assert.equal(aRegistroCondiviso(fila, { visibles }).targa, undefined);
+  assert.equal(aRegistroCondiviso({ ...fila, vehicle: visible }, { visibles }).targa, "GA111AA");
+  assert.equal(aRegistroCondiviso({ ...fila, vehicle: visible }).targa, undefined);
+  assert.equal(datiAggiornamento({ estado: "RITIRATO", vehicle: oculto }, visibles).targa, null);
+  assert.equal(datiAggiornamento({ estado: "RITIRATO", vehicle: visible }, visibles).targa, "GA111AA");
 });
 
-test("portal: historial sin la targa oculta y cambios de targa solo entre vehiculos visibles", async () => {
-  const user = { id: "u1", clienteId: "cl1", clienteAreas: [], clienteModulos: ["HISTORIAL"] };
+test("portal: cada usuario ve sus vehiculos; los cambios de targa solo nombran los suyos", async () => {
+  const user = (clienteVehiculos) => ({ id: "u1", clienteId: "cl1", clienteAreas: [], clienteModulos: ["HISTORIAL"], clienteVehiculos });
   const servicio = (id, vehicle) => ({ id, codigo: id, estado: "CONSEGNATO", fechaServicio: new Date("2026-12-10T08:00:00Z"), eta: new Date(), destinazione: "d", vehicle, driver: null, client: null, stops: [], files: [] });
   const cambio = (id, campo, anterior, nuevo) => ({ id, campo, anterior, nuevo, editorNombre: "Ufficio", createdAt: new Date() });
   await conPrisma(
     [
-      flota("GA111AA"),
+      flota(),
       ["record", "findMany", async () => [servicio("a", visible), servicio("b", oculto)]],
       ["record", "findFirst", async () => ({ id: "a", solicitud: null })],
       ["cambioServicio", "findMany", async () => [cambio("1", "targa", "ZZ999ZZ", "GA111AA"), cambio("2", "targa", null, "ZZ999ZZ"), cambio("3", "ciudad", "Lodi", "Pero")]],
     ],
     async () => {
-      const { servicios } = await listServiciosCliente(user, { month: "2026-12" });
-      assert.deepEqual(servicios.map((s) => s.targa), ["GA111AA", null]);
-      const { cambios } = await getCambiosCliente(user, "a");
+      const targas = async (lista) => (await listServiciosCliente(user(lista), { month: "2026-12" })).servicios.map((s) => s.targa);
+      assert.deepEqual(await targas(["v1"]), ["GA111AA", null]);
+      assert.deepEqual(await targas(["v2"]), [null, "ZZ999ZZ"]);
+      assert.deepEqual(await targas([]), [null, null]);
+      const { cambios } = await getCambiosCliente(user(["v1"]), "a");
       assert.deepEqual(cambios.map((c) => [c.id, c.anterior, c.nuevo]), [["1", null, "GA111AA"], ["3", "Lodi", "Pero"]]);
     }
   );
 });
 
-test("la oficina marca vehiculos por lista de ids", () => {
-  assert.equal(clienteVisibilidadSchema.safeParse({ ids: ["3f2b0c1e-8f0a-4a4e-9d3c-2b1a5c6d7e8f"], visibleCliente: true }).success, true);
-  assert.equal(clienteVisibilidadSchema.safeParse({ ids: [], visibleCliente: true }).success, false);
-  assert.equal(clienteVisibilidadSchema.safeParse({ ids: ["x"], visibleCliente: "si" }).success, false);
+test("avisos al celular: la matricula solo va a quien tiene ese vehiculo", async () => {
+  const enviados = [];
+  const users = [
+    { id: "si", clienteId: "cl1", clienteAreas: [], clienteVehiculos: ["v1"] },
+    { id: "no", clienteId: "cl1", clienteAreas: [], clienteVehiculos: [] },
+  ];
+  await conPrisma(
+    [
+      flota(),
+      ["user", "findMany", async () => users],
+      ["record", "findMany", async () => []],
+      ["avisoCliente", "findMany", async () => []],
+      ["avisoCliente", "upsert", async () => ({})],
+      ["avisoCliente", "deleteMany", async () => ({})],
+    ],
+    async () => {
+      const servicio = { id: "s1", codigo: "C1", clienteId: "cl1", tipo: "dhl-milano", vehiculo: "GA111AA", llego: false, retrasoMin: 0, llegadaEstimada: null };
+      await processClienteAvisos([servicio], Date.now(), { enviar: async (ids, aviso) => enviados.push([ids.join(","), aviso.body]) });
+    }
+  );
+  assert.deepEqual(enviados.sort(), [["no", "C1 è in viaggio."], ["si", "C1 (GA111AA) è in viaggio."]]);
+});
+
+test("las listas se guardan como ids de vehiculo", () => {
+  assert.equal(vehiculosClienteSchema.safeParse({ vehiculos: ["3f2b0c1e-8f0a-4a4e-9d3c-2b1a5c6d7e8f"] }).success, true);
+  assert.equal(vehiculosClienteSchema.safeParse({ vehiculos: [] }).success, true);
+  assert.equal(vehiculosClienteSchema.safeParse({ vehiculos: ["x"] }).success, false);
 });

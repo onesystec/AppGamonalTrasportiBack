@@ -16,11 +16,15 @@ Object.assign(process.env, {
   GOOGLE_MAPS_API_KEY: "x",
 });
 
-const { aRegistroCondiviso, fotoDelRegistro, impostaAree, rangoMes, registriCondivisi, sinImportes } = await import("../src/services/collegamentoRegistri.service.js");
+const { aRegistroCondiviso: aRegistro, fotoDelRegistro, impostaAree, rangoMes, registriCondivisi, sinImportes } = await import("../src/services/collegamentoRegistri.service.js");
 const { areeSchema, registriRemotiSchema } = await import("../src/validators/collegamento.validator.js");
 const { prisma } = await import("../src/config/prisma.js");
 const { recordAreaWhere } = await import("../src/utils/areaAccess.js");
 
+// Los casos de este archivo parten de un vehiculo marcado para la conexion (ver visibilidadCliente.test.mjs para los ocultos).
+const aRegistroCondiviso = (r, opciones = {}) => aRegistro(r, { visibles: VISIBLES, ...opciones });
+
+const VISIBLES = new Set(["CV627GV"]);
 const registro = (extra = {}) => ({
   id: "r1",
   codigo: "172076185",
@@ -38,7 +42,7 @@ const registro = (extra = {}) => ({
   updatedAt: new Date("2026-12-10T08:30:00Z"),
   client: { nombre: "DHL" },
   driver: { nombre: "José", apellido: "Guizado", correoElectronico: "jose@x.it" },
-  vehicle: { targa: "CV627GV", visibleCliente: true },
+  vehicle: { targa: "CV627GV" },
   stops: [{ direccion: "Milano Linate" }, { direccion: "Via Italia 9, 20900 Monza MB" }],
   // Campos economicos y personales que NUNCA deben salir aunque lleguen en la fila:
   precioKm: 1.2,

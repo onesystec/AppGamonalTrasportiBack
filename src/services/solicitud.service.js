@@ -14,7 +14,7 @@ import { etiquetasDeGiro } from "../utils/paradaGiro.js";
 import { leerTextoExtra } from "./lecturaTexto.service.js";
 import { avisarServicioDirecto, crearServicioDirecto, intentarServicioDirecto } from "./servicioDirecto.service.js";
 import { SIN_ASIGNAR_CORREO } from "../constants/sinAsignar.js";
-import { targaParaCliente } from "../utils/visibilidadCliente.js";
+import { targaParaCliente, targasVisiblesDe } from "../utils/visibilidadCliente.js";
 import { ETIQUETAS_APP } from "../constants/etiquetasApp.js";
 import { notificaEsitoSolicitud } from "./collegamentoInvio.service.js";
 
@@ -30,7 +30,7 @@ const PERSON = { select: { id: true, nombre: true, apellido: true } };
 const RECORD_ASIGNADO = {
   select: {
     aplicativo: true,
-    vehicle: { select: { targa: true, visibleCliente: true } },
+    vehicle: { select: { targa: true } },
     driver: { select: { nombre: true, apellido: true, correoElectronico: true } },
     files: { where: { tipoArchivo: "BOLLA" }, orderBy: { createdAt: "asc" }, select: { id: true, archivoKey: true } },
   },
@@ -44,18 +44,18 @@ const personName = (p) => (p ? `${p.nombre} ${p.apellido}`.trim() : null);
 
 // Lo que se ve de un servicio ya creado a partir de la solicitud: el numero asignado (aplicativo), la targa y el nombre del chofer (nunca su telefono)
 // y cuantas fotos de la bolla hay (solo si el usuario tiene el modulo FOTOS). Mismos datos que ya ve el cliente en su historial de servicios.
-const asignadoDto = (record, { verFotos = false } = {}) =>
+const asignadoDto = (record, { verFotos = false, visibles } = {}) =>
   record
     ? {
         aplicativo: record.aplicativo ?? null,
         // Un servicio directo que la oficina todavia no asigno lleva las fichas internas "Sin asignar": el cliente lo ve como sin chofer ni targa.
-        targa: targaParaCliente(record.vehicle),
+        targa: targaParaCliente(record.vehicle, visibles),
         chofer: record.driver && record.driver.correoElectronico !== SIN_ASIGNAR_CORREO ? personName(record.driver) : null,
         bollas: verFotos ? (record.files?.length ?? 0) : 0,
       }
     : null;
 
-const toDto = (s, { office = false, verFotos = false } = {}) => ({
+const toDto = (s, { office = false, verFotos = false, visibles } = {}) => ({
   id: s.id,
   servicio: s.servicio,
   servicioLabel: s.servicio === "EXTRA_PIAZZA" && s.zona ? `Extra Piazza ${s.zona === "ROMA" ? "Roma" : "Milano"}` : (SOLICITUD_SERVICIOS[s.servicio]?.label ?? s.servicio),
@@ -76,7 +76,7 @@ const toDto = (s, { office = false, verFotos = false } = {}) => ({
   varie2: s.varie2,
   descripcion: s.descripcion,
   aplicativo: s.aplicativo,
-  ...(s.record !== undefined && !office ? { asignado: asignadoDto(s.record, { verFotos }) } : {}),
+  ...(s.record !== undefined && !office ? { asignado: asignadoDto(s.record, { verFotos, visibles }) } : {}),
   choferIndicado: s.choferIndicado,
   ritiro: s.ritiro,
   shipment: s.shipment,
@@ -135,7 +135,8 @@ export const listSolicitudesCliente = async (user, { month } = {}) => {
     take: 600,
   });
   const verFotos = Boolean(user.clienteModulos?.includes("FOTOS"));
-  return rows.map((s) => toDto(s, { verFotos }));
+  const visibles = await targasVisiblesDe(user.clienteVehiculos);
+  return rows.map((s) => toDto(s, { verFotos, visibles }));
 };
 
 // Detalle de una solicitud ya aceptada, para la fila desplegable de la hoja: chofer, targa, numero asignado y las fotos de la bolla (URL firmada).
@@ -144,7 +145,7 @@ export const getDetalleSolicitudCliente = async (user, id) => {
   const solicitud = await findOwned(user, id);
   const verFotos = Boolean(user.clienteModulos?.includes("FOTOS"));
   const record = solicitud.recordId ? await prisma.record.findUnique({ where: { id: solicitud.recordId }, ...RECORD_ASIGNADO }) : null;
-  const asignado = asignadoDto(record, { verFotos });
+  const asignado = asignadoDto(record, { verFotos, visibles: await targasVisiblesDe(user.clienteVehiculos) });
   const bollas = verFotos && record
     ? await Promise.all(
         record.files.map(async (f) => ({ id: f.id, url: await getSignedUrlForKey(f.archivoKey), esPdf: f.archivoKey.toLowerCase().endsWith(".pdf") }))
@@ -188,7 +189,7 @@ const despuesDeCrear = async (solicitud, user) => {
     void notifyOffice(final, user);
   }
   // "directo" avisa al portal de que el servicio ya esta en el Registro de la oficina.
-  return { ...toDto(final, { verFotos: Boolean(user.clienteModulos?.includes("FOTOS")) }), directo: Boolean(record) };
+  return { ...toDto(final, { verFotos: Boolean(user.clienteModulos?.includes("FOTOS")), visibles: await targasVisiblesDe(user.clienteVehiculos) }), directo: Boolean(record) };
 };
 
 export const createSolicitudCliente = async (user, data) => {

@@ -29,7 +29,8 @@ const { datiAggiornamento } = await import("../src/services/collegamentoInvio.se
 
 describe("aceptación del chofer: solo se exige con el servicio abierto (reglas puras)", () => {
   const chofer = { cargo: "CHOFER" };
-  const vehicle = { targa: "GA111AA", visibleCliente: true };
+  const vehicle = { targa: "GA111AA" };
+  const visibles = new Set(["GA111AA"]);
 
   test("abierto y sin aceptar: bloquea al chofer", () => {
     for (const estado of ["IN_SOSPESO", "RITIRATO", "IN_CONSEGNA"]) {
@@ -46,8 +47,8 @@ describe("aceptación del chofer: solo se exige con el servicio abierto (reglas 
   });
 
   test("a App Piazza: la targa se oculta solo mientras el servicio abierto espera la aceptación", () => {
-    assert.equal(datiAggiornamento({ estado: "IN_SOSPESO", aceptacionChofer: "PENDIENTE", vehicle }).targa, null);
-    assert.equal(datiAggiornamento({ estado: "CONSEGNATO", aceptacionChofer: "PENDIENTE", vehicle }).targa, "GA111AA");
+    assert.equal(datiAggiornamento({ estado: "IN_SOSPESO", aceptacionChofer: "PENDIENTE", vehicle }, visibles).targa, null);
+    assert.equal(datiAggiornamento({ estado: "CONSEGNATO", aceptacionChofer: "PENDIENTE", vehicle }, visibles).targa, "GA111AA");
   });
 });
 

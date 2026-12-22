@@ -35,6 +35,7 @@ import disponibilidadRoutes from "./disponibilidad.routes.js";
 import telegramRoutes from "./telegram.routes.js";
 import userRoutes from "./user.routes.js";
 import vehicleRoutes from "./vehicle.routes.js";
+import vehiculosClienteRoutes from "./vehiculosCliente.routes.js";
 import vencimientosRoutes from "./vencimientos.routes.js";
 import lecturaRoutes from "./lectura.routes.js";
 
@@ -55,6 +56,7 @@ router.use("/auth", authRoutes);
 router.use("/users", userRoutes);
 router.use("/documents", documentRoutes);
 router.use("/vehiculos", vehicleRoutes);
+router.use("/vehiculos-cliente", vehiculosClienteRoutes);
 router.use("/vencimientos", vencimientosRoutes);
 router.use("/cliente", clienteRoutes);
 router.use("/clients", clientRoutes);

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { targaParaCliente } from "../utils/visibilidadCliente.js";
+import { targaParaCliente, targasVisiblesDe } from "../utils/visibilidadCliente.js";
 import { lookup } from "node:dns/promises";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
@@ -110,11 +110,11 @@ const seguro = (nome, promesa) => promesa.catch((err) => console.error(`[collega
 const nomePersona = (p) => (p && p.correoElectronico !== SIN_ASIGNAR_CORREO ? `${p.nombre} ${p.apellido}`.trim() : null);
 
 // Las fichas internas "Sin asignar" cuentan como vacío.
-export const datiAggiornamento = (record) => ({
+export const datiAggiornamento = (record, visibles) => ({
   estado: record.estado,
   autista: nomePersona(record.driver),
   // Mientras el servicio abierto espera que el chofer acepte, la targa todavia no esta confirmada.
-  targa: !(OPEN_STATES.includes(record.estado) && ["PENDIENTE", "VEHICULO_PENDIENTE"].includes(record.aceptacionChofer)) ? targaParaCliente(record.vehicle) : null,
+  targa: !(OPEN_STATES.includes(record.estado) && ["PENDIENTE", "VEHICULO_PENDIENTE"].includes(record.aceptacionChofer)) ? targaParaCliente(record.vehicle, visibles) : null,
 });
 
 // Campo por campo (Postgres guarda el JSON con otro orden de claves, asi que no sirve comparar el texto).
@@ -123,7 +123,7 @@ export const stessiDati = (a, b) => Boolean(a && b) && a.estado === b.estado && 
 const INCLUDE_SYNC = {
   collegamento: true,
   empresa: { include: { collegamento: true } },
-  record: { select: { id: true, estado: true, aceptacionChofer: true, driver: { select: { nombre: true, apellido: true, correoElectronico: true } }, vehicle: { select: { targa: true, visibleCliente: true } } } },
+  record: { select: { id: true, estado: true, aceptacionChofer: true, driver: { select: { nombre: true, apellido: true, correoElectronico: true } }, vehicle: { select: { targa: true } } } },
 };
 
 // Una solicitud desconectada solo puede usar una conexión aprobada con la misma ficha.
@@ -175,7 +175,7 @@ export const sincronizza = async ({ solicitudId, recordId }, { forzar = false, e
   }
 
   const collegamento = collegamentoAttivo(solicitud);
-  const dati = datiAggiornamento(solicitud.record);
+  const dati = datiAggiornamento(solicitud.record, await targasVisiblesDe(collegamento.vehiculosCondivisos));
   if (!forzar && solicitud.collegamentoId && stessiDati(dati, solicitud.ultimoEnviado)) return { inviato: false };
   try {
     await inviaAggiornamento(collegamento, { recordId: solicitud.recordRemotoId, tipo: "AGGIORNAMENTO", ...dati }, esperas ? { esperas } : undefined);

@@ -101,6 +101,8 @@ model User {
   // Solo cargo CLIENTE: spedizioni (areas de servicio: "dhl-milano", "dhl-roma", "ab-service", "piazza-milano", "piazza-roma", "otros")
   // cuyos servicios puede seguir. Se suman a los de su empresa (clienteId): tiene que tener al menos una de las dos cosas.
   clienteAreas                 String[]         @default([])
+  // Vehiculos (ids) cuya targa y posicion puede ver este usuario cliente. Vacio = ninguno. Los marcan el Owner, Admin o Responsable.
+  clienteVehiculos             String[]         @default([])
   // Nivel del chofer (cualquier usuario que maneja): fija su meta de km.
   nivelChofer                  NivelChofer?
   // Pago aparte del basico: con true, en Pago a choferes el trabajo fuera del horario laboral (noche, fin de semana, festivo) y la reperibilita se
@@ -294,8 +296,8 @@ model Vehiculo {
   // Si el vehiculo se ve en el Mapa (posicion de Velocity Fleet). La cuenta de Velocity trae tambien vehiculos de otras empresas (UNIVEX...): los
   // que se importan solos nacen ocultos y el Admin activa a mano los que quiera ver. Ocultarlo NO apaga los avisos de Area C ni de velocidad.
   mostrarEnMapa         Boolean            @default(true)
-  // Si las empresas cliente (su portal) y las apps conectadas pueden ver este vehiculo: su targa y su posicion. Nace apagado: el Admin o
-  // Responsable marca uno por uno los que se pueden ver (ver utils/visibilidadCliente.js).
+  // En desuso: fue un interruptor general de "lo ve el cliente". Ahora cada cliente tiene su lista (User.clienteVehiculos y
+  // Collegamento.vehiculosCondivisos). La columna se conserva para no romper la version anterior mientras se despliega.
   visibleCliente        Boolean            @default(false)
   empresa               EmpresaVehiculo    @default(GAMONAL)
   // Enlace con GMNL Logistic, la fuente principal de la flota (ver hubSync.service.js): id del vehiculo en el hub.
@@ -1737,6 +1739,8 @@ model Collegamento {
   condividiServiziInCorso Boolean     @default(false)
   // Tipos de servicio (claves de constants/areas.js: dhl-milano, ab-service, piazza-roma...) cuyos registros puede ver esta app. Los marca el Owner con casillas; vacio = ninguno.
   areasCondivise    String[]          @default([])
+  // Vehiculos (ids) cuya targa y posicion puede ver esta app conectada. Vacio = ninguno.
+  vehiculosCondivisos String[]        @default([])
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 

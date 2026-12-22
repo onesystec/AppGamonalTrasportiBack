@@ -1,7 +1,7 @@
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_NOMBRE, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { AppError } from "../utils/AppError.js";
-import { sinVehiculoOculto, targasVisiblesCliente } from "../utils/visibilidadCliente.js";
+import { sinVehiculoOculto, targasVisiblesDe } from "../utils/visibilidadCliente.js";
 import { allSeguimiento } from "./cliente.service.js";
 import { filtrarParaOficina } from "./seguimiento.service.js";
 
@@ -90,8 +90,8 @@ export const serviziInCorso = async (riga) => {
   const ultimaParada = new Map();
   for (const p of paradas) if (esDireccionUtil(p.direccion)) ultimaParada.set(p.recordId, p.direccion);
 
-  // La targa y la posicion, solo de los vehiculos marcados como visibles para clientes.
-  const targas = await targasVisiblesCliente();
+  // La targa y la posicion, solo de los vehiculos marcados para esta conexion.
+  const targas = await targasVisiblesDe(riga.vehiculosCondivisos);
   const servizi = [];
   for (const s of lista) {
     try {

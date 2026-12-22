@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { sincronizzaAperti } from "./collegamentoInvio.service.js";
 import {
   createVehicle as createVehicleRecord,
   deleteVehicleById,
   driverCanSeeVehicle,
   findVehicleById,
   findVehicleIdsAndTargas,
-  setVehiclesMostrarEnMapa, setVehiclesVisibleCliente,
+  setVehiclesMostrarEnMapa,
   findVehiclesWithDrivers,
   updateVehicleById,
 } from "../models/vehicle.model.js";
@@ -132,7 +131,6 @@ const toResponse = async (vehicle) => ({
   kmGpsActualizadoAt: vehicle.kmGpsActualizadoAt,
   autorizadoAreaC: vehicle.autorizadoAreaC,
   mostrarEnMapa: vehicle.mostrarEnMapa,
-  visibleCliente: vehicle.visibleCliente,
   empresa: vehicle.empresa,
   // Enlazado con GMNL Logistic: con la sincronizacion encendida, matricula, modelo, estado, empresa y vencimientos se editan alli.
   hubId: vehicle.hubId ?? null,
@@ -210,14 +208,6 @@ export const getVehicleByIdForActor = async (id, actor) => {
 export const setMapaVisibilityForActor = async ({ ids, mostrarEnMapa }) => {
   const { count } = await setVehiclesMostrarEnMapa(ids, mostrarEnMapa);
   invalidateVehiclesCache();
-  return { actualizados: count };
-};
-
-// Marcar que vehiculos ven los clientes. A las apps conectadas se les vuelve a avisar de los servicios abiertos, por si ahora ya se puede dar la targa.
-export const setClienteVisibilityForActor = async ({ ids, visibleCliente }) => {
-  const { count } = await setVehiclesVisibleCliente(ids, visibleCliente);
-  invalidateVehiclesCache();
-  if (visibleCliente) void sincronizzaAperti();
   return { actualizados: count };
 };
 

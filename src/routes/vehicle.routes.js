@@ -27,7 +27,6 @@ import {
   remove,
   removeMantenimiento,
   setMapaVisibility,
-  setClienteVisibility,
   syncVehiclesFromVelocityFleet,
   update,
   updateAreaCEntry,
@@ -46,7 +45,6 @@ import {
   idParamSchema,
   mantenimientoIdParamSchema,
   mapaVisibilidadSchema,
-  clienteVisibilidadSchema,
   meetingPointSchema,
   meetingRoutesSchema,
   meetingSuggestionsSchema,
@@ -149,8 +147,6 @@ router.post("/speeding-events/cleanup", authorize("OWNER"), cleanupSpeedingEvent
 // fuera de su area sin querer.
 router.post("/sync-from-velocity-fleet", authorize("OWNER"), syncVehiclesFromVelocityFleet);
 // Mostrar u ocultar en el Mapa uno o varios vehiculos (antes de "/:id").
-// Que vehiculos pueden ver los clientes (targa y posicion): Owner y Admin/Responsables.
-router.post("/cliente-visibilidad", authorize("OWNER", "ADMIN"), validate(clienteVisibilidadSchema), setClienteVisibility);
 router.post("/mapa-visibilidad", authorize("OWNER", "ADMIN"), validate(mapaVisibilidadSchema), setMapaVisibility);
 // El chofer solo ve la ficha de su vehiculo (se controla en el servicio).
 router.get("/:id", validate(idParamSchema, "params"), getById);

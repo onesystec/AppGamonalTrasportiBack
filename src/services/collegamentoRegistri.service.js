@@ -8,7 +8,7 @@ import { WORK_PLACES } from "../constants/workPlaces.js";
 import { AppError } from "../utils/AppError.js";
 import { recordAreaKey, recordAreaWhere } from "../utils/areaAccess.js";
 import { romeLocalToDate } from "../utils/romeTime.js";
-import { targaParaCliente } from "../utils/visibilidadCliente.js";
+import { targaParaCliente, targasVisiblesDe } from "../utils/visibilidadCliente.js";
 import { LIMITES_VIVO, recorta } from "./collegamentoVivo.service.js";
 import { TIPO_TEXTO_EXTRA } from "./lecturaTexto.js";
 import { getSignedUrlForKey } from "./storage.service.js";
@@ -138,10 +138,10 @@ export const impostaAree = async (id, areas) => {
 // ---- API publica ----
 
 // Un registro tal como lo ve la otra app. Solo datos operativos (ver la nota de arriba). da = { recordRemotoId, ritiro } si el servicio llego por ESTA conexion.
-export const aRegistroCondiviso = (r, { da = null, textoLectura = "" } = {}) => {
+export const aRegistroCondiviso = (r, { da = null, textoLectura = "", visibles } = {}) => {
   const autista = nombreChofer(r.driver);
-  // Solo los vehiculos marcados como visibles para clientes.
-  const targa = targaParaCliente(r.vehicle) ?? "";
+  // Solo los vehiculos marcados para esta conexion.
+  const targa = targaParaCliente(r.vehicle, visibles) ?? "";
   const ritiro = recorta(da?.ritiro || ritiroDe(r), LIMITES_VIVO.ritiro);
   const customer = recorta(clienteFinalDe(r), LIMITES_TEXTO.customer);
   const descrizione = textoLibre(r.descripcion, LIMITES_TEXTO.descrizione);
@@ -245,7 +245,7 @@ const SELECT_REMOTO = {
   },
   files: { where: { tipoArchivo: { in: TIPOS_FOTO } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { tipoArchivo: true, archivoKey: true } },
   driver: { select: { nombre: true, apellido: true, correoElectronico: true } },
-  vehicle: { select: { targa: true, visibleCliente: true } },
+  vehicle: { select: { targa: true } },
   stops: { orderBy: { orden: "asc" }, select: { orden: true, direccion: true, lat: true, lng: true } },
 };
 
@@ -280,13 +280,14 @@ export const registriCondivisi = async (riga, { mese, cursor, limite = 100 } = {
   });
   const pagina = filas.slice(0, tope);
   const textos = await textosDeLectura(pagina);
+  const visibles = await targasVisiblesDe(riga.vehiculosCondivisos);
   const registri = [];
   for (const r of pagina) {
     try {
       // Solo los que llegaron por ESTA conexion llevan el id del servicio en la otra app (y su ritiro).
       const s = r.solicitud;
       const da = s?.collegamentoId === riga.id && s.recordRemotoId ? { recordRemotoId: s.recordRemotoId, ritiro: s.ritiro } : null;
-      registri.push(aRegistroCondiviso(r, { da, textoLectura: textos.get(r.id) }));
+      registri.push(aRegistroCondiviso(r, { da, textoLectura: textos.get(r.id), visibles }));
     } catch (err) {
       // Un registro con datos raros no tira a los demas.
       console.error("[collegamenti] registro omitido en /registri:", err.message);
