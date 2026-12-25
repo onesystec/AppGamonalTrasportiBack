@@ -61,6 +61,7 @@ import { deleteSolicitudesOfRecord } from "./solicitud.service.js";
 import { sincronizzaAperti, sincronizzaSicuro } from "./collegamentoInvio.service.js";
 import { codigoDesdeShipment } from "./codigoDhl.service.js";
 import { registrarCambiosOficina } from "./cambiosCliente.service.js";
+import { codigoExtraDeTexto } from "./servicioTexto.service.js";
 
 const isPrivileged = (actor) => actor.cargo === "OWNER" || actor.cargo === "ADMIN";
 
@@ -664,6 +665,13 @@ const toRrhhResponse = (record) => {
 
 export const toResponse = (record, actor) => (isPrivileged(actor) ? toFullResponse(record) : isRrhhViewer(actor) ? toRrhhResponse(record) : toChoferResponse(record));
 
+// El codigo es unico: si otro servicio ya lo tiene, el siguiente lleva -B, -C... null si no queda ninguno.
+export const codigoLibre = async (base) => {
+  const filas = await prisma.record.findMany({ where: { codigo: { startsWith: base } }, select: { codigo: true } });
+  const usados = new Set(filas.map((r) => r.codigo));
+  return ["", ..."BCDEFGHIJ"].map((l) => (l ? `${base}-${l}` : base)).find((c) => !usados.has(c)) ?? null;
+};
+
 // skipActiveCheck: solo para el sync de AppSheet (ver appsheetSync.service.js) - esos
 // registros son historicos (servicios que ya pasaron), no una asignacion nueva, asi
 // que no tiene sentido bloquear la carga porque el chofer hoy este INACTIVO. La API
@@ -684,7 +692,12 @@ export const createRecord = async (data, { skipActiveCheck = false, skipDriverCh
     const habitual = esDhlAb(data.spedizzione) ? clientePorDefecto(data, await findClients()) : null;
     data = { ...data, clientId: habitual ?? (await getSinCliente()) };
   }
-  if (!data.codigo) data = { ...data, codigo: `${data.spedizzione ?? "EXTRA_PIAZZA"}-${Date.now()}` };
+  if (!data.codigo) {
+    const tipo = data.spedizzione ?? "EXTRA_PIAZZA";
+    // Extra Piazza: su codigo (el que se usa para cotejar los pagos) viene en el texto. Solo se inventa uno si el texto no lo trae.
+    const delTexto = tipo === "EXTRA_PIAZZA" ? codigoExtraDeTexto(data.descripcion) : null;
+    data = { ...data, codigo: (delTexto && (await codigoLibre(delTexto))) || `${tipo}-${Date.now()}` };
+  }
   data = { ...data, descripcion: data.descripcion ?? "", stops: data.stops ?? [] };
 
   const sinMatricula = !data.vehicleId;

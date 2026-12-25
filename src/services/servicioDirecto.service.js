@@ -2,6 +2,7 @@ import { SIN_CLIENTE_NOMBRE as SIN_CLIENTE } from "../constants/sinAsignar.js";
 import { prisma } from "../config/prisma.js";
 import { SOLICITUD_SERVICIOS } from "../constants/solicitudes.js";
 import { createRecord } from "./record.service.js";
+import { codigoExtraDeTexto } from "./servicioTexto.service.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
 import { getSinAsignar } from "./sinAsignar.service.js";
 import { defaultSalidaFor } from "../constants/salidaPorDefecto.js";
@@ -89,8 +90,9 @@ export const crearServicioDirecto = async (solicitud, { direccionCompleta = Bool
     eta: solicitud.fechaHora,
     ...(estado ? { estado } : {}),
     descripcion: descripcionDe(solicitud),
-    // DHL: el servidor lo reemplaza por el Shipment (ese es el codigo del servicio); en los demas es un codigo interno unico.
-    codigo: codigoPreferido ?? `${tipo.spedizzione}-${sello()}`,
+    // DHL: el servidor lo reemplaza por el Shipment (ese es el codigo del servicio). Extra Piazza: sin codigo aqui, createRecord toma el del texto.
+    // En los demas es un codigo interno unico.
+    codigo: codigoPreferido ?? (solicitud.servicio === "EXTRA_PIAZZA" && codigoExtraDeTexto(solicitud.descripcion) ? null : `${tipo.spedizzione}-${sello()}`),
     spedizzione: tipo.spedizzione,
     extrasPiazzaZona: zona,
     stops: [{ direccion }],

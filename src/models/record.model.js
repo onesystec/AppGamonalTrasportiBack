@@ -393,6 +393,8 @@ const searchWhere = ({ q, driverId, spedizzioneFilter, filters = {} }) => ({
             { codigo: { contains: q, mode: "insensitive" } },
             { shipment: { contains: q } },
             { orderNumero: { contains: q } },
+            // Un codigo o numero tambien se busca dentro del texto de origen. Solo si parece uno, para que buscar un nombre no traiga de todo.
+            ...(q.length >= 5 && /\d/.test(q) ? [{ descripcion: { contains: q, mode: "insensitive" } }] : []),
             { destinazione: { contains: q, mode: "insensitive" } },
             { client: { nombre: { contains: q, mode: "insensitive" } } },
             { driver: { nombre: { contains: q, mode: "insensitive" } } },

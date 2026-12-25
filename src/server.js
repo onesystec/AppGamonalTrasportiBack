@@ -6,6 +6,7 @@ import { recalcularCircuitosBase } from "./services/circuitoBase.service.js";
 import { ensureKmhPago } from "./services/velocidadPago.service.js";
 import { convertirPendientesDirectos } from "./services/servicioDirecto.service.js";
 import { convertirSolicitudesConectadasPendientes } from "./services/collegamento.service.js";
+import { rellenarCodigosExtra } from "./services/codigosExtra.service.js";
 import { startHubSync } from "./services/hubSync.service.js";
 import { startPeajesAutomaticos } from "./services/peajesBackfill.service.js";
 import { logMemoryNow, startMemoryMonitor } from "./utils/memoryMonitor.js";
@@ -35,6 +36,8 @@ if (env.NODE_ENV === "production") startPeajesAutomaticos();
 setTimeout(() => void convertirPendientesDirectos().catch((err) => console.error("[servicio-directo] fallo la conversion:", err.message)), 20000);
 // Solicitudes de apps conectadas (App Piazza) que quedaron pendientes: pasan al Registro una vez al arrancar.
 setTimeout(() => void convertirSolicitudesConectadasPendientes().catch((err) => console.error("[collegamenti] fallo la conversion:", err.message)), 25000).unref();
+// Extra Piazza con codigo inventado cuyo texto traia el codigo: se corrigen al arrancar.
+if (env.NODE_ENV === "production") setTimeout(() => void rellenarCodigosExtra().catch((err) => console.error("[codigos-extra] fallo la correccion:", err.message)), 30 * 1000).unref();
 // Peajes y cargas de combustible que quedaron asignados al servicio de otra targa (ver findCandidateServices): se corrigen una vez al arrancar.
 if (env.NODE_ENV === "production") setTimeout(() => void healCrossedAssignments().catch((err) => console.error("[asignaciones] fallo la correccion:", err.message)), 20 * 1000).unref();
 

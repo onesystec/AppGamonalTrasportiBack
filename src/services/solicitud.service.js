@@ -334,8 +334,10 @@ const assertServicioDelActor = (actor, servicio, zona) => {
 
 // Servicios o solicitudes pendientes que ya tienen ese Shipment u Order: para no cargar dos veces el mismo pedido. Los servicios viejos (sin las
 // columnas nuevas) se reconocen porque el numero esta dentro de la descripcion.
-const findDuplicados = async ({ shipment, orderNumero }) => {
-  const numeros = [shipment, orderNumero].filter(Boolean);
+const findDuplicados = async ({ shipment, orderNumero, codigo }) => {
+  // Extra Piazza no tiene Shipment ni Order: se reconoce por su codigo ("S20602862"; con dos, "A / B").
+  const codigos = codigo ? codigo.split("/").map((c) => c.trim()).filter(Boolean) : [];
+  const numeros = [shipment, orderNumero, ...codigos].filter(Boolean);
   if (!numeros.length) return [];
   const [records, solicitudes] = await Promise.all([
     prisma.record.findMany({
@@ -343,6 +345,7 @@ const findDuplicados = async ({ shipment, orderNumero }) => {
         OR: [
           ...(shipment ? [{ shipment }] : []),
           ...(orderNumero ? [{ orderNumero }] : []),
+          ...codigos.map((c) => ({ codigo: { contains: c } })),
           ...numeros.map((n) => ({ descripcion: { contains: n } })),
         ],
       },
@@ -351,7 +354,10 @@ const findDuplicados = async ({ shipment, orderNumero }) => {
       take: 3,
     }),
     prisma.solicitudServicio.findMany({
-      where: { estado: "PENDIENTE", OR: [...(shipment ? [{ shipment }] : []), ...(orderNumero ? [{ orderNumero }] : [])] },
+      where: {
+        estado: "PENDIENTE",
+        OR: [...(shipment ? [{ shipment }] : []), ...(orderNumero ? [{ orderNumero }] : []), ...codigos.map((c) => ({ descripcion: { contains: c } }))],
+      },
       select: { id: true, cliente: true, fechaHora: true },
       take: 3,
     }),

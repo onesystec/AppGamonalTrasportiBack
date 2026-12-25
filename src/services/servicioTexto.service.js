@@ -327,11 +327,16 @@ const ES_RUIDO_EXTRA = /^(?:nuovo\s+servizio|(?:loading|delivery|unloading)\s+ad
 
 const sinAcento = (t) => t.normalize("NFD").replace(/\p{M}/gu, "");
 
+// Primero las primeras lineas; si ahi no hay ninguno (un saludo o un correo antes), un "S20602862" o un "26WCIMXP0153112" en cualquier parte.
+const CODIGO_EXTRA_SUELTO = /\b(?:S\d{8}|\d{2}WCI[A-Z]*\d{4,})\b/g;
 const findCodigosExtra = (all) => {
-  const found = [];
-  for (const l of all.slice(0, 5)) for (const m of l.matchAll(CODIGO_EXTRA)) if (!found.includes(m[0])) found.push(m[0]);
-  return found;
+  const buscar = (lineas, patron) => [...new Set(lineas.flatMap((l) => l.match(patron) ?? []))];
+  const arriba = buscar(all.slice(0, 5), CODIGO_EXTRA);
+  return arriba.length ? arriba : buscar(all, CODIGO_EXTRA_SUELTO);
 };
+
+// El codigo del servicio de un Extra Piazza, tal como esta en su texto (con dos, unidos con " / "). null si no trae ninguno.
+export const codigoExtraDeTexto = (texto) => findCodigosExtra(messageLines(cleanText(texto))).join(" / ") || null;
 
 // Fecha y hora de un Extra Piazza (ver arriba). Solo se mira el texto de antes de la lista de paradas, para no tomar las fechas de la tabla.
 const findEtaExtra = (lines, now, avisos) => {
