@@ -2,13 +2,26 @@ import { env } from "../config/env.js";
 
 const OSRM_TIMEOUT_MS = 8000;
 
+// Varias lineas seguidas en una sola, sin repetir el punto donde una termina y empieza la otra.
+const unirLineas = (lineas) => {
+  const out = [];
+  for (const linea of lineas)
+    for (const c of linea) {
+      const ultimo = out[out.length - 1];
+      if (!ultimo || ultimo[0] !== c[0] || ultimo[1] !== c[1]) out.push(c);
+    }
+  return out;
+};
+
 // Ruta de OSRM (la de siempre: la mas rapida, con peajes si conviene).
-const osrmRoute = async (points) => {
+const osrmRoute = async (points, { porTramos = false } = {}) => {
   try {
     const coords = points.map((p) => `${p.lng},${p.lat}`).join(";");
     const url = new URL(`/route/v1/driving/${coords}`, env.OSRM_BASE_URL);
     url.searchParams.set("overview", "full");
     url.searchParams.set("geometries", "geojson");
+    // Los pasos solo se piden para dibujar cada tramo por separado: traen la linea de cada uno.
+    if (porTramos) url.searchParams.set("steps", "true");
 
     // El servidor publico de OSRM a veces se cuelga: sin limite, el servicio quedaba esperando. Si no responde a tiempo se
     // guarda sin ruta (se puede recalcular despues) en vez de hacer esperar a quien lo carga.
@@ -25,6 +38,7 @@ const osrmRoute = async (points) => {
       geometria: route.geometry,
       // Distancia y duracion de cada tramo entre un punto y el siguiente.
       tramos: (route.legs ?? []).map((leg) => ({ distanciaKm: leg.distance / 1000, duracionMin: leg.duration / 60 })),
+      ...(porTramos ? { lineas: (route.legs ?? []).map((leg) => unirLineas((leg.steps ?? []).map((s) => s.geometry?.coordinates ?? []))) } : {}),
       motor: "osrm",
       evitoPeajes: false,
     };
@@ -63,7 +77,7 @@ const VALHALLA_TIMEOUT_MS = 20000;
 // Ruta de Valhalla. Por defecto evita los peajes (use_tolls=0): lo que el chofer declara cuando dice que no uso peaje. Con peajes: true los
 // permite (use_tolls=0.5, el valor normal de Valhalla): se usa para rodear el centro de Milan por las tangenciales. Mismo formato que la de
 // OSRM, mas "usaPeaje" (Valhalla dice si la ruta que eligio lleva algun peaje: con peajes: false solo pasa si no hay otro camino).
-const valhallaRoute = async (points, { peajes = false } = {}) => {
+const valhallaRoute = async (points, { peajes = false, porTramos = false } = {}) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), VALHALLA_TIMEOUT_MS);
   try {
@@ -92,6 +106,7 @@ const valhallaRoute = async (points, { peajes = false } = {}) => {
       duracionMin: trip.summary.time / 60,
       geometria: { type: "LineString", coordinates },
       tramos: trip.legs.map((leg) => ({ distanciaKm: leg.summary.length, duracionMin: leg.summary.time / 60 })),
+      ...(porTramos ? { lineas: trip.legs.map((leg) => decodePolyline6(leg.shape)) } : {}),
       motor: "valhalla",
       evitoPeajes: !peajes,
       usaPeaje: Boolean(trip.summary.has_toll),
@@ -122,17 +137,18 @@ export const cruzaElCentroDeMilan = (geometria, points) => {
 // evitarPeajes la ruta no usa autopistas de pago (si Valhalla no responde, se devuelve la de OSRM con evitoPeajes: false para que quien
 // la llama sepa que no se pudo garantizar). Best-effort: los servidores publicos pueden fallar o estar caidos, y eso NO debe bloquear la
 // creacion/edicion del servicio - en ese caso se devuelve null y el registro se guarda igual, sin ruta calculada.
-export const calculateRoute = async (points, { evitarPeajes = false } = {}) => {
+// Con porTramos, "lineas" trae la linea de cada tramo (entre un punto y el siguiente).
+export const calculateRoute = async (points, { evitarPeajes = false, porTramos = false } = {}) => {
   if (evitarPeajes) {
-    const route = await valhallaRoute(points);
+    const route = await valhallaRoute(points, { porTramos });
     if (route) return route;
   }
-  const route = await osrmRoute(points);
+  const route = await osrmRoute(points, { porTramos });
   if (!route || evitarPeajes || !cruzaElCentroDeMilan(route.geometria, points)) return route;
   // OSRM no conoce el trafico y a veces manda a la furgoneta por el medio de Milan, que nadie hace: se recalcula con Valhalla, que rodea
   // la ciudad por las tangenciales (en una ruta de Milan Este a Busto Arsizio dio 140 km contra 138 de Google; OSRM, 107 por el centro). Solo se
   // cambia si la nueva no cruza el centro y no es absurdamente mas larga; si no, queda la de OSRM.
-  const rodeo = await valhallaRoute(points, { peajes: true });
+  const rodeo = await valhallaRoute(points, { peajes: true, porTramos });
   if (rodeo && !cruzaElCentroDeMilan(rodeo.geometria, points) && rodeo.distanciaKm <= route.distanciaKm * 1.8) return rodeo;
   return route;
 };

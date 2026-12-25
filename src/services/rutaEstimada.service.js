@@ -541,10 +541,13 @@ export const getCircuitMapData = async (recordId, { recalcular = false, conPreci
   const sinPeaje = sinPeajeOf(members);
   const ida = [points.base, ...points.retiros, ...points.pasos, ...points.paradas];
   const last = points.paradas[points.paradas.length - 1];
+  const vuelta = [last, ...points.vueltas, points.base];
   const [idaRoute, backRoute] = await Promise.all([
-    calculateRoute(ida, { evitarPeajes: sinPeaje.ida }),
-    calculateRoute([last, ...points.vueltas, points.base], { evitarPeajes: sinPeaje.vuelta }),
+    calculateRoute(ida, { evitarPeajes: sinPeaje.ida, porTramos: true }),
+    calculateRoute(vuelta, { evitarPeajes: sinPeaje.vuelta, porTramos: true }),
   ]);
+  // La linea de cada tramo entre un punto y el siguiente, para resaltarlo en el mapa (sin ruta, en linea recta).
+  const lineas = (route, puntos) => puntos.slice(1).map((to, i) => route?.lineas?.[i] ?? [[puntos[i].lng, puntos[i].lat], [to.lng, to.lat]]);
   const [peajesIda, peajesVuelta, tarifario] = await Promise.all([
     idaRoute ? peajesEnRuta(idaRoute.geometria) : [],
     backRoute ? peajesEnRuta(backRoute.geometria) : [],
@@ -573,6 +576,8 @@ export const getCircuitMapData = async (recordId, { recalcular = false, conPreci
       ...points.vueltas.map((p) => ({ tipo: "REGRESO", nombre: p.direccion, lat: p.lat, lng: p.lng })),
       { tipo: "REGRESO", nombre: points.base.nombre ?? "Lugar de espera", lat: points.base.lat, lng: points.base.lng },
     ],
+    // tramos[i] va de puntos[i] a puntos[i + 1].
+    tramos: [...lineas(idaRoute, ida), ...lineas(backRoute, vuelta)],
     // Ida y vuelta por separado: cada una con su propia ruta (con o sin peaje) y los peajes que cruza.
     rutas: [ruta("IDA", idaRoute, sinPeaje.ida, peajesIda), ruta("VUELTA", backRoute, sinPeaje.vuelta, peajesVuelta)],
     geometria:
