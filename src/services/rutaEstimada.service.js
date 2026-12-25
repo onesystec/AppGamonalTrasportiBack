@@ -343,7 +343,10 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
   const vueltas = points.vueltas ?? [];
   const firma = [points.base, ...points.retiros, ...points.paradas, ...vueltas].map(pointKey).join("|") + `|peaje:${sinPeaje.ida ? 1 : 0}${sinPeaje.vuelta ? 1 : 0}` + points.pasos.map((p) => `|${p.clave}`).join("");
   // "idaRevisar" distingue el formato actual de los peajes (pagos) del anterior (casetas sueltas): los viejos se recalculan.
-  if (!force && holder.circuito?.firma === firma && holder.circuito.tramos && holder.circuito.peajes && "idaRevisar" in holder.circuito.peajes && holder.circuitoKmBase != null) {
+  // "rodeo" marca los calculados evitando la ciudad tramo por tramo: los de antes se rehacen solo si el servicio sigue en suspenso (los ya
+  // hechos conservan sus km).
+  const rutaAlDia = holder.circuito?.rodeo || holder.estado !== "IN_SOSPESO";
+  if (!force && rutaAlDia && holder.circuito?.firma === firma && holder.circuito.tramos && holder.circuito.peajes && "idaRevisar" in holder.circuito.peajes && holder.circuitoKmBase != null) {
     return holder.circuito;
   }
 
@@ -352,6 +355,7 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
   const legsBase = sinPeaje.ida || sinPeaje.vuelta ? await routeLegs(points, {}) : legs;
   const { estructurados: pagosRuta, ...peajesLegs } = await peajesDeLegs(legs, sinPeaje);
   const circuito = {
+    rodeo: true,
     km: round1(legs.idaKm + legs.vueltaKm),
     idaKm: round1(legs.idaKm),
     idaMin: Math.round(legs.idaMin),
@@ -576,6 +580,8 @@ export const getCircuitMapData = async (recordId, { recalcular = false, conPreci
       ...points.vueltas.map((p) => ({ tipo: "REGRESO", nombre: p.direccion, lat: p.lat, lng: p.lng })),
       { tipo: "REGRESO", nombre: points.base.nombre ?? "Lugar de espera", lat: points.base.lat, lng: points.base.lng },
     ],
+    // Km de la ruta dibujada, ida y vuelta: lo que se sugiere al escribir los km del servicio.
+    km: idaRoute && backRoute ? Math.round((idaRoute.distanciaKm + backRoute.distanciaKm) * 10) / 10 : null,
     // tramos[i] va de puntos[i] a puntos[i + 1].
     tramos: [...lineas(idaRoute, ida), ...lineas(backRoute, vuelta)],
     // Ida y vuelta por separado: cada una con su propia ruta (con o sin peaje) y los peajes que cruza.

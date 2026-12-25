@@ -47,6 +47,23 @@ const osrmRoute = async (points, { porTramos = false } = {}) => {
   }
 };
 
+// Caminos posibles entre dos puntos segun OSRM (el primero es el de siempre). Lista vacia si no responde.
+const osrmAlternativas = async (a, b) => {
+  try {
+    const url = new URL(`/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}`, env.OSRM_BASE_URL);
+    url.searchParams.set("overview", "full");
+    url.searchParams.set("geometries", "geojson");
+    url.searchParams.set("alternatives", "3");
+    const response = await fetch(url, { signal: AbortSignal.timeout(OSRM_TIMEOUT_MS) });
+    if (!response.ok) return [];
+    const data = await response.json();
+    if (data.code !== "Ok") return [];
+    return (data.routes ?? []).map((r) => ({ distanciaKm: r.distance / 1000, duracionMin: r.duration / 60, geometria: r.geometry }));
+  } catch {
+    return [];
+  }
+};
+
 // Polyline de Valhalla (precision 6) -> [[lng, lat], ...].
 const decodePolyline6 = (encoded) => {
   const coords = [];
@@ -118,19 +135,66 @@ const valhallaRoute = async (points, { peajes = false, porTramos = false } = {})
   }
 };
 
-// "El centro de Milan": 3 km alrededor del Duomo. Una ruta que mete varios puntos de su trazado ahi esta cruzando la ciudad. Si el servicio tiene
-// una parada (o la salida) dentro del centro es normal que entre, y no se toca.
+// "La ciudad" de Milan: 5 km alrededor del Duomo, por dentro de las tangenciales. OSRM no conoce el trafico y a veces manda a la furgoneta
+// por ahi, que nadie hace. Se mira tramo por tramo:
+//  - Con los dos extremos fuera, un tramo con mas de CENTRO_MAX_KM dentro se cambia por un camino que no cruce.
+//  - Con un extremo dentro es normal entrar: solo se cambia si otro camino ahorra bastante ciudad sin tardar mucho mas.
 const DUOMO = { lat: 45.4642, lng: 9.19 };
-const CENTRO_RADIO_KM = 3;
-const CENTRO_PUNTOS_MIN = 8;
-const kmAlDuomo = (lat, lng) => Math.hypot((lat - DUOMO.lat) * 111, (lng - DUOMO.lng) * 111 * Math.cos((DUOMO.lat * Math.PI) / 180));
-export const cruzaElCentroDeMilan = (geometria, points) => {
-  if (points.some((p) => kmAlDuomo(p.lat, p.lng) <= CENTRO_RADIO_KM + 0.5)) return false;
-  let dentro = 0;
-  for (const [lng, lat] of geometria?.coordinates ?? []) {
-    if (kmAlDuomo(lat, lng) <= CENTRO_RADIO_KM && (dentro += 1) >= CENTRO_PUNTOS_MIN) return true;
+const CENTRO_RADIO_KM = 5;
+const CENTRO_MAX_KM = 2;
+const CENTRO_AHORRO_KM = 4;
+const RODEO_MAX_VECES = 1.8;
+const RODEO_MAX_TIEMPO = 1.2;
+const kmEntre = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((DUOMO.lat * Math.PI) / 180));
+export const kmPorElCentro = (coordinates = []) =>
+  coordinates.slice(1).reduce((km, [lng, lat], i) => {
+    const desde = { lat: coordinates[i][1], lng: coordinates[i][0] };
+    return kmEntre(desde, DUOMO) <= CENTRO_RADIO_KM ? km + kmEntre(desde, { lat, lng }) : km;
+  }, 0);
+const fueraDelCentro = (p) => kmEntre(p, DUOMO) > CENTRO_RADIO_KM;
+
+// Otro camino para el tramo de a hasta b, o null si el que hay esta bien o no hay uno mejor.
+const rodeoDelCentro = async (a, b, linea, tramo) => {
+  const dentro = kmPorElCentro(linea);
+  const cruza = fueraDelCentro(a) && fueraDelCentro(b);
+  if (dentro <= (cruza ? CENTRO_MAX_KM : CENTRO_AHORRO_KM)) return null;
+  const sirve = (r) =>
+    r &&
+    r.distanciaKm <= tramo.distanciaKm * RODEO_MAX_VECES &&
+    (cruza ? kmPorElCentro(r.geometria.coordinates) <= CENTRO_MAX_KM : dentro - kmPorElCentro(r.geometria.coordinates) >= CENTRO_AHORRO_KM && r.duracionMin <= tramo.duracionMin * RODEO_MAX_TIEMPO);
+  // La mas rapida de las alternativas de OSRM que sirven; para rodear del todo, si ninguna sirve, Valhalla.
+  const mejor = (await osrmAlternativas(a, b)).filter(sirve).sort((x, y) => x.duracionMin - y.duracionMin)[0];
+  if (mejor) return mejor;
+  if (!cruza) return null;
+  const valhalla = await valhallaRoute([a, b], { peajes: true });
+  return sirve(valhalla) ? valhalla : null;
+};
+
+// Cambia por un rodeo los tramos de la ruta que cruzan la ciudad. Devuelve la misma ruta si no hay nada que cambiar.
+const sinCruzarElCentro = async (route, points, porTramos) => {
+  if (kmPorElCentro(route.geometria?.coordinates) <= CENTRO_MAX_KM) return route;
+  // Para mirar cada tramo hace falta su linea (con dos puntos es la ruta entera).
+  const conLineas = points.length === 2 ? { ...route, lineas: [route.geometria.coordinates] } : porTramos ? route : await osrmRoute(points, { porTramos: true });
+  if (!conLineas?.lineas) return route;
+  const tramos = [...conLineas.tramos];
+  const lineas = [...conLineas.lineas];
+  let cambiados = 0;
+  for (let i = 0; i < lineas.length; i += 1) {
+    const rodeo = await rodeoDelCentro(points[i], points[i + 1], lineas[i], tramos[i]);
+    if (!rodeo) continue;
+    lineas[i] = rodeo.geometria.coordinates;
+    tramos[i] = { distanciaKm: rodeo.distanciaKm, duracionMin: rodeo.duracionMin };
+    cambiados += 1;
   }
-  return false;
+  if (!cambiados) return route;
+  return {
+    ...conLineas,
+    distanciaKm: tramos.reduce((t, x) => t + x.distanciaKm, 0),
+    duracionMin: tramos.reduce((t, x) => t + x.duracionMin, 0),
+    geometria: { type: "LineString", coordinates: unirLineas(lineas) },
+    tramos,
+    lineas: porTramos ? lineas : undefined,
+  };
 };
 
 // Calcula distancia/duracion/geometria de la ruta que pasa por "points" en orden (points[0] es siempre el deposito). Con
@@ -144,13 +208,8 @@ export const calculateRoute = async (points, { evitarPeajes = false, porTramos =
     if (route) return route;
   }
   const route = await osrmRoute(points, { porTramos });
-  if (!route || evitarPeajes || !cruzaElCentroDeMilan(route.geometria, points)) return route;
-  // OSRM no conoce el trafico y a veces manda a la furgoneta por el medio de Milan, que nadie hace: se recalcula con Valhalla, que rodea
-  // la ciudad por las tangenciales (en una ruta de Milan Este a Busto Arsizio dio 140 km contra 138 de Google; OSRM, 107 por el centro). Solo se
-  // cambia si la nueva no cruza el centro y no es absurdamente mas larga; si no, queda la de OSRM.
-  const rodeo = await valhallaRoute(points, { peajes: true, porTramos });
-  if (rodeo && !cruzaElCentroDeMilan(rodeo.geometria, points) && rodeo.distanciaKm <= route.distanciaKm * 1.8) return rodeo;
-  return route;
+  if (!route || evitarPeajes) return route;
+  return sinCruzarElCentro(route, points, porTramos);
 };
 
 // El servidor publico de OSRM no matchea trazas muy largas en una sola llamada -
