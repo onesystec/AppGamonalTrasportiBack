@@ -339,12 +339,37 @@ const findCodigosExtra = (all) => {
 export const codigoExtraDeTexto = (texto) => findCodigosExtra(messageLines(cleanText(texto))).join(" / ") || null;
 
 // Fecha y hora de un Extra Piazza (ver arriba). Solo se mira el texto de antes de la lista de paradas, para no tomar las fechas de la tabla.
-const findEtaExtra = (lines, now, avisos, { giro = false } = {}) => {
+const antesDeLaLista = (lines) => {
   const todos = lines.split("\n");
   const corte = todos.findIndex((l) => LINEA_DE_LISTA.test(l.trim()));
-  const texto = (corte >= 0 ? todos.slice(0, corte) : todos).join("\n");
-  const hora = /\bORE\s*(\d{1,2})(?:\s*[.:]\s*(\d{2}))?(?!\d)/i.exec(texto) ?? (giro ? HORA_SALIDA_GIRO.exec(texto) : null);
-  if (!hora || +hora[1] > 23) return null;
+  return (corte >= 0 ? todos.slice(0, corte) : todos).join("\n");
+};
+
+// La hora escrita antes de la lista, en minutos: "ORE 9.30", o en un giro la de la salida ("LAINATE 8.30"). null si no hay.
+const horaDeCabecera = (texto, giro) => {
+  const m = /\bORE\s*(\d{1,2})(?:\s*[.:]\s*(\d{2}))?(?!\d)/i.exec(texto) ?? (giro ? HORA_SALIDA_GIRO.exec(texto) : null);
+  return m && +m[1] <= 23 ? +m[1] * 60 + Number(m[2] ?? 0) : null;
+};
+
+export const horaSalidaDelGiro = (texto) => horaDeCabecera(antesDeLaLista(cleanText(texto)), true);
+
+// La ETA de un giro es la hora limite de su ultima entrega o retiro: el final de la franja mas tarde de las paradas ("14.30-15" son las 15:00).
+// La hora de salida no es la ETA; la vuelta tampoco cuenta. En minutos (mas de 1440 = al dia siguiente, giros que salen de noche); null si ninguna
+// parada trae hora.
+export const limiteDelGiro = (paradas, salida = null) => {
+  const finales = paradas
+    .map((p) => /(\d{1,2})(?:[:.](\d{2}))?(?:\s*TAX)?\s*$/i.exec(p.hora ?? ""))
+    .filter((m) => m && +m[1] <= 23)
+    .map((m) => +m[1] * 60 + Number(m[2] ?? 0))
+    .map((fin) => (salida >= 18 * 60 && fin < salida ? fin + 1440 : fin));
+  return finales.length ? Math.max(...finales) : null;
+};
+
+const findEtaExtra = (lines, now, avisos, { giro = false, paradas = [] } = {}) => {
+  const texto = antesDeLaLista(lines);
+  const salida = horaDeCabecera(texto, giro);
+  const minutos = giro ? limiteDelGiro(paradas, salida) : salida;
+  if (minutos == null) return null;
 
   const [ty, tm, td] = romeDay(now).split("-").map(Number);
   const candidatos = [];
@@ -369,7 +394,8 @@ const findEtaExtra = (lines, now, avisos, { giro = false } = {}) => {
     day = romeDay(now);
     avisos.push("L'ETA contiene solo l'ora: si è supposto oggi.");
   }
-  return romeLocalToDate(day, `${pad(+hora[1])}:${hora[2] ?? "00"}`);
+  if (minutos >= 1440) day = new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  return romeLocalToDate(day, `${pad(Math.floor(minutos / 60) % 24)}:${pad(minutos % 60)}`);
 };
 
 // Valor de un lugar: sin la hora ("ORE 18"), las palabras de dia ("lunedi", "domani") ni el "per".
@@ -506,7 +532,7 @@ const parseExtraPiazza = (lines, now) => {
   } else {
     ({ ritiro, consegna } = findLugaresExtra(all, false));
   }
-  const eta = findEtaExtra(lines, now, avisos, { giro });
+  const eta = findEtaExtra(lines, now, avisos, { giro, paradas });
   // "Fate un servizio domani" sin hora: sin fecha de retiro el servicio quedaria en el dia de hoy.
   if (!eta && /\bdomani\b/i.test(lines)) avisos.push("Il testo dice DOMANI ma senza ora: metti l'ETA con la data di domani, altrimenti il servizio resta nel giorno di oggi.");
 

@@ -1,5 +1,5 @@
 import { etiquetasDeGiro, sinDatosDeParada } from "../utils/paradaGiro.js";
-import { romeDay, romeLocalToDate } from "../utils/romeTime.js";
+import { romeDay, romeLocalToDate, romeHHMM } from "../utils/romeTime.js";
 
 // Lectura de textos de Extra Piazza: como se juntan las reglas (servicioTexto.service.js), la IA y lo ya confirmado por la oficina.
 // Aqui no hay base de datos ni red: solo decisiones, para poder probarlas.
@@ -106,8 +106,12 @@ export const combinarLectura = ({ reglas, mercancia, ia, texto, conocidos = [], 
   const codigo = reglas.codigo ?? (codigoIa && codigoIa.split("/").every((c) => normalizar(texto).includes(normalizar(c))) ? codigoIa : null);
   const ritiro = completarConMemoria(giro ? reglas.ritiro : (limpio(v.ritiro) ?? reglas.ritiro ?? null), conocidos) ?? null;
   const consegna = completarConMemoria(giro ? reglas.ciudad : (limpio(v.consegna) ?? reglas.ciudad ?? null), conocidos) ?? null;
-  const { dia, eta: etaIa } = momentoIa(v, now);
-  const eta = etaIa ?? reglas.eta ?? null;
+  const { dia, eta: leida } = momentoIa(v, now);
+  // En un giro la hora la ponen las reglas (la limite de la ultima parada): la IA suele devolver la de salida. De la IA solo se toma el dia si el
+  // texto no lo decia de otra forma.
+  const etaIa = giro ? null : leida;
+  const sinDia = (reglas.avisos ?? []).some((a) => a.startsWith("L'ETA contiene solo l'ora"));
+  const eta = giro && reglas.eta && dia && sinDia ? romeLocalToDate(dia, romeHHMM(reglas.eta)) : (etaIa ?? reglas.eta ?? null);
 
   const merce = {
     bultos: Math.round(numero(v.bultos, 999) ?? 0) || (mercancia?.bultos ?? null),

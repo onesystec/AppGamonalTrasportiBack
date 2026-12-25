@@ -7,7 +7,7 @@ import { ensureKmhPago } from "./services/velocidadPago.service.js";
 import { convertirPendientesDirectos } from "./services/servicioDirecto.service.js";
 import { convertirSolicitudesConectadasPendientes } from "./services/collegamento.service.js";
 import { rellenarCodigosExtra } from "./services/codigosExtra.service.js";
-import { rellenarParadasGiro } from "./services/giro.service.js";
+import { corregirEtaGiros, rellenarParadasGiro } from "./services/giro.service.js";
 import { startHubSync } from "./services/hubSync.service.js";
 import { startPeajesAutomaticos } from "./services/peajesBackfill.service.js";
 import { logMemoryNow, startMemoryMonitor } from "./utils/memoryMonitor.js";
@@ -41,6 +41,8 @@ setTimeout(() => void convertirSolicitudesConectadasPendientes().catch((err) => 
 if (env.NODE_ENV === "production") setTimeout(() => void rellenarCodigosExtra().catch((err) => console.error("[codigos-extra] fallo la correccion:", err.message)), 30 * 1000).unref();
 // Giros pendientes creados con la sola parada "Giro (N tappe)": se les ponen las paradas de su texto.
 if (env.NODE_ENV === "production") setTimeout(() => void rellenarParadasGiro().catch((err) => console.error("[giros] fallo la correccion:", err.message)), 40 * 1000).unref();
+// Giros pendientes con la hora de salida como ETA: se les pone la hora limite de su ultima parada.
+if (env.NODE_ENV === "production") setTimeout(() => void corregirEtaGiros().catch((err) => console.error("[giros] fallo la correccion de ETA:", err.message)), 50 * 1000).unref();
 // Peajes y cargas de combustible que quedaron asignados al servicio de otra targa (ver findCandidateServices): se corrigen una vez al arrancar.
 if (env.NODE_ENV === "production") setTimeout(() => void healCrossedAssignments().catch((err) => console.error("[asignaciones] fallo la correccion:", err.message)), 20 * 1000).unref();
 

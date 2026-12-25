@@ -15,8 +15,9 @@ Object.assign(process.env, {
   GOOGLE_MAPS_API_KEY: "x",
 });
 
-const { parseServicioTexto } = await import("../src/services/servicioTexto.service.js");
-const { rutaDelGiro } = await import("../src/services/giro.service.js");
+const { limiteDelGiro, parseServicioTexto } = await import("../src/services/servicioTexto.service.js");
+const { combinarLectura } = await import("../src/services/lecturaTexto.js");
+const { corregirEtaGiros, rutaDelGiro } = await import("../src/services/giro.service.js");
 const { SALIDA_LAINATE, vuelveAlRetiro } = await import("../src/constants/salidaPorDefecto.js");
 const { ensureCircuit } = await import("../src/services/rutaEstimada.service.js");
 const { prisma } = await import("../src/config/prisma.js");
@@ -48,7 +49,8 @@ test("un giro se lee completo: salida de Lainate, hora y una parada por linea", 
   assert.equal(r.ritiro, "Lainate World Courier/Cencora");
   assert.equal(r.ciudad, "Giro (4 tappe)");
   assert.equal(r.paradas.length, 4);
-  assert.ok(r.eta, "la hora de 'LAINATE 8.30' cuenta");
+  // La ETA es el final de la franja de la ultima parada (Rozzano, 14.30-15), no la salida de Lainate.
+  assert.equal(r.eta.toISOString(), "2026-12-24T14:00:00.000Z");
 });
 
 test("el destino 'Giro (N tappe)' se cambia por las paradas del texto", () => {
@@ -106,4 +108,31 @@ test("el circuito de un giro: zona -> Lainate -> paradas -> Lainate -> zona", as
   const normal = await ensureCircuit("r1", { force: true });
   assert.equal(normal.tramos.length, 4);
   assert.ok(giro.km > normal.km);
+});
+
+test("la IA no cambia la ETA de un giro por la hora de salida", () => {
+  const reglas = parseServicioTexto(TEXTO, { servicio: "EXTRA_PIAZZA", now: new Date("2026-12-24T10:00:00Z") });
+  const ia = { valores: { dia: "2026-12-28", hora: "08:30" }, dudosos: [] };
+  const r = combinarLectura({ reglas, ia, texto: TEXTO, now: new Date("2026-12-24T10:00:00Z") });
+  // El texto no traia fecha: el dia se toma de la IA, la hora sigue siendo la limite.
+  assert.equal(r.eta.toISOString(), "2026-12-28T14:00:00.000Z");
+});
+
+test("un giro que sale de noche termina al dia siguiente; sin horas en las paradas no hay ETA", () => {
+  assert.equal(limiteDelGiro([{ hora: "23 TAX" }, { hora: "1-2.30" }], 22 * 60), 1440 + 150);
+  assert.equal(limiteDelGiro([{ hora: null }], 8 * 60), null);
+});
+
+test("los giros pendientes con la hora de salida como ETA se corrigen; los tocados a mano no", async () => {
+  const salida = new Date("2026-12-25T07:30:00Z");
+  const aMano = new Date("2026-12-25T11:00:00Z");
+  const cambios = [];
+  prisma.record.findMany = async () => [
+    { id: "a", codigo: "26WCIMXP0153912", descripcion: TEXTO, eta: salida, fechaServicio: salida },
+    { id: "b", codigo: "26WCIMXP0153913", descripcion: TEXTO, eta: aMano, fechaServicio: aMano },
+  ];
+  prisma.record.update = async (args) => cambios.push(args);
+  assert.equal(await corregirEtaGiros(), 1);
+  const limite = new Date("2026-12-25T14:00:00Z");
+  assert.deepEqual(cambios, [{ where: { id: "a" }, data: { eta: limite, fechaServicio: limite }, select: { id: true } }]);
 });
