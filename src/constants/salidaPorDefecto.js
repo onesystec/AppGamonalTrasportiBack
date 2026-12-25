@@ -16,6 +16,8 @@ const ESPERA_MILANO = WORK_PLACES.find((p) => p.nombre === "Lugar de espera Mila
 export const SALIDA_ESPERA_MILANO = { direccion: ESPERA_MILANO.nombre, lat: ESPERA_MILANO.lat, lng: ESPERA_MILANO.lng };
 const ESPERA_ROMA_PIAZZA = WORK_PLACES.find((p) => p.nombre === "Lugar de espera Roma (Extras Piazza)");
 export const SALIDA_ESPERA_ROMA_PIAZZA = { direccion: ESPERA_ROMA_PIAZZA.nombre, lat: ESPERA_ROMA_PIAZZA.lat, lng: ESPERA_ROMA_PIAZZA.lng };
+// Base de World Courier / Cencora en Lainate: de ahi salen sus giros (mismas coordenadas que el atajo del formulario).
+export const SALIDA_LAINATE = { direccion: "Lainate World Courier/Cencora", lat: 45.56605997279036, lng: 9.009437343673945 };
 export const SALIDA_DHL_ROMA = { direccion: "DHL Roma", lat: 41.87714283318788, lng: 12.359177365097292 };
 
 export const defaultSalidaFor = ({ spedizzione, extrasPiazzaZona } = {}) => {
@@ -30,6 +32,15 @@ export const defaultSalidaFor = ({ spedizzione, extrasPiazzaZona } = {}) => {
 // Lo anterior se sigue calculando como siempre, para que los meses ya pagados no se muevan.
 export const SIN_ESPERA_DESDE = "2026-12-01";
 export const sinEspera = (fecha) => romeDay(new Date(fecha ?? Date.now())) >= SIN_ESPERA_DESDE;
+
+// Giros de World Courier (codigo "26WCIMXP..."): despues de la ultima parada el chofer vuelve al lugar de retiro (Lainate) y recien de ahi al punto
+// de salida de la zona. Desde este dia (fecha del servicio): los anteriores conservan el circuito con el que ya se pagaron.
+export const VUELTA_AL_RETIRO_DESDE = "2026-12-25";
+const CODIGO_GIRO_WC = /^\d{2}WCI[A-Z]*\d{4,}/i;
+export const vuelveAlRetiro = (record) =>
+  (record.spedizzione === "EXTRA_PIAZZA" || record.spedizzione === null) &&
+  CODIGO_GIRO_WC.test((record.codigo ?? "").trim()) &&
+  romeDay(record.fechaServicio ?? new Date()) >= VUELTA_AL_RETIRO_DESDE;
 
 // El punto de recojo declarado: la salida del servicio o, sin ella, el deposito de su tipo. null si no hay ninguno (Extras Piazza sin salida,
 // o una salida que es un lugar de espera): entonces se recoge en la primera parada. Se reconoce por el nombre y no por las coordenadas,

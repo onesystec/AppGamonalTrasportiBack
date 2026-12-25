@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { pasosDe } from "../constants/brennero.js";
-import { defaultSalidaFor, primeraParada, puntoFijoDeZona, recojoDeclarado, sinEspera } from "../constants/salidaPorDefecto.js";
+import { defaultSalidaFor, primeraParada, puntoFijoDeZona, recojoDeclarado, sinEspera, vuelveAlRetiro } from "../constants/salidaPorDefecto.js";
 import { WORK_PLACES } from "../constants/workPlaces.js";
 import { env } from "../config/env.js";
 import { getConfig, setConfig } from "../models/permiso.model.js";
@@ -95,6 +95,7 @@ export const resolveReturn = async (record) => {
 
 // Todo servicio sale del lugar de espera, pasa por el retiro, entrega y vuelve al lugar de espera:
 //   lugar de espera -> retiro -> paradas -> lugar de espera
+// Los giros de World Courier ademas vuelven al retiro despues de la ultima parada (ver vuelveAlRetiro): ... -> paradas -> retiro -> lugar de espera.
 // En un viaje compacto es UN solo circuito: el vehiculo no vuelve al lugar de espera entre una entrega y la
 // siguiente, va directo a la proxima parada y recien despues de la ultima vuelve.
 const CIRCUIT_SAME_PLACE_M = 150;
@@ -135,16 +136,19 @@ const circuitPoints = async (members) => {
   if (members.some((m) => (m.stops ?? []).length === 0 || placedStops(m).length !== m.stops.length)) return null;
   const base = await baseDe(members[0]);
   const retiros = [];
+  const vueltas = [];
+  const falta = (lista, punto) => !lista.some((r) => distanceMeters(r, punto) <= CIRCUIT_SAME_PLACE_M);
   for (const m of members) {
     const pickup = retiroDe(m);
     // Sin retiro propio, o si es la misma base, no hay tramo hasta ahi: va directo a la primera parada.
     if (!pickup || distanceMeters(base, pickup) <= CIRCUIT_SAME_PLACE_M) continue;
-    if (!retiros.some((r) => distanceMeters(r, pickup) <= CIRCUIT_SAME_PLACE_M)) retiros.push(pickup);
+    if (falta(retiros, pickup)) retiros.push(pickup);
+    if (vuelveAlRetiro(m) && falta(vueltas, pickup)) vueltas.push(pickup);
   }
   const paradas = members.flatMap(placedStops);
   // "¿Pasa por Brennero?" / "¿Pasa por Frejus?": en un viaje compacto basta con que lo marque uno de sus servicios.
   const pasos = pasosDe({ pasaPorBrennero: members.some((m) => m.pasaPorBrennero), pasaPorFrejus: members.some((m) => m.pasaPorFrejus) });
-  return { base, retiros, paradas, pasos };
+  return { base, retiros, paradas, pasos, vueltas };
 };
 
 // Traspaso entre choferes: cada uno tiene SU circuito, desde la base de su zona y de vuelta a ella.
@@ -244,13 +248,13 @@ export const circuitoDeServicio = (record, circuito) => {
 // Ruta de ida (base -> retiros -> paradas) y de vuelta (ultima parada -> base). Si el chofer declaro que no uso peaje de ida o de
 // vuelta, ese sentido se calcula sin autopistas de pago (sinPeaje). Sin servidor de rutas se estima en linea recta (con un factor), y
 // queda marcado.
-const routeLegs = async ({ base, retiros, paradas, pasos }, sinPeaje = {}) => {
+const routeLegs = async ({ base, retiros, paradas, pasos, vueltas = [] }, sinPeaje = {}) => {
   // Con Brennero o Frejus, solo la ida pasa por ahi (antes de las paradas del exterior); la vuelta va directo al lugar de espera.
   const ida = [base, ...retiros, ...pasos, ...paradas];
-  const last = paradas[paradas.length - 1];
+  const vuelta = [paradas[paradas.length - 1], ...vueltas, base];
   const [idaRoute, backRoute] = await Promise.all([
     calculateRoute(ida, { evitarPeajes: Boolean(sinPeaje.ida) }),
-    calculateRoute([last, base], { evitarPeajes: Boolean(sinPeaje.vuelta) }),
+    calculateRoute(vuelta, { evitarPeajes: Boolean(sinPeaje.vuelta) }),
   ]);
   const estimada = !idaRoute || !backRoute;
   // Cada tramo del circuito, en orden: base -> retiro(s) -> paradas -> base (sin ruta, en linea recta con un factor).
@@ -258,12 +262,19 @@ const routeLegs = async ({ base, retiros, paradas, pasos }, sinPeaje = {}) => {
     km: idaRoute?.tramos?.[i]?.distanciaKm ?? straightKm(ida[i], to),
     min: idaRoute?.tramos?.[i]?.duracionMin ?? estimateDriveMinutes(ida[i], to),
   }));
+  const tramosVuelta = vuelta.slice(1).map((to, i) => ({
+    km: backRoute?.tramos?.[i]?.distanciaKm ?? straightKm(vuelta[i], to),
+    min: backRoute?.tramos?.[i]?.duracionMin ?? estimateDriveMinutes(vuelta[i], to),
+  }));
+  // Sin parada intermedia la vuelta es un solo tramo: la ruta entera.
+  if (vueltas.length === 0 && backRoute) tramosVuelta[0] = { km: backRoute.distanciaKm, min: backRoute.duracionMin };
   return {
     idaKm: idaRoute ? idaRoute.distanciaKm : tramosIda.reduce((sum, t) => sum + t.km, 0),
     idaMin: idaRoute ? idaRoute.duracionMin : tramosIda.reduce((sum, t) => sum + t.min, 0),
-    vueltaKm: backRoute ? backRoute.distanciaKm : straightKm(last, base),
-    vueltaMin: backRoute ? backRoute.duracionMin : estimateDriveMinutes(last, base),
+    vueltaKm: backRoute ? backRoute.distanciaKm : tramosVuelta.reduce((sum, t) => sum + t.km, 0),
+    vueltaMin: backRoute ? backRoute.duracionMin : tramosVuelta.reduce((sum, t) => sum + t.min, 0),
     tramosIda,
+    tramosVuelta,
     estimada,
     idaRoute,
     backRoute,
@@ -329,7 +340,8 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
   const holder = members[0];
   const sinPeaje = sinPeajeOf(members);
   // Los peajes declarados entran en la firma: si el chofer cambia lo que declaro, el circuito se vuelve a calcular.
-  const firma = [points.base, ...points.retiros, ...points.paradas].map(pointKey).join("|") + `|peaje:${sinPeaje.ida ? 1 : 0}${sinPeaje.vuelta ? 1 : 0}` + points.pasos.map((p) => `|${p.clave}`).join("");
+  const vueltas = points.vueltas ?? [];
+  const firma = [points.base, ...points.retiros, ...points.paradas, ...vueltas].map(pointKey).join("|") + `|peaje:${sinPeaje.ida ? 1 : 0}${sinPeaje.vuelta ? 1 : 0}` + points.pasos.map((p) => `|${p.clave}`).join("");
   // "idaRevisar" distingue el formato actual de los peajes (pagos) del anterior (casetas sueltas): los viejos se recalculan.
   if (!force && holder.circuito?.firma === firma && holder.circuito.tramos && holder.circuito.peajes && "idaRevisar" in holder.circuito.peajes && holder.circuitoKmBase != null) {
     return holder.circuito;
@@ -354,12 +366,12 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
         km: round1(legs.tramosIda[i].km),
         min: Math.round(legs.tramosIda[i].min),
       })),
-      {
-        desde: points.paradas[points.paradas.length - 1].direccion,
-        hasta: points.base.nombre,
-        km: round1(legs.vueltaKm),
-        min: Math.round(legs.vueltaMin),
-      },
+      ...[...vueltas, points.base].map((to, i) => ({
+        desde: i === 0 ? points.paradas[points.paradas.length - 1].direccion : vueltas[i - 1].direccion,
+        hasta: to === points.base ? to.nombre : to.direccion,
+        km: round1(legs.tramosVuelta[i].km),
+        min: Math.round(legs.tramosVuelta[i].min),
+      })),
     ],
     retiros: points.retiros.map((p) => p.direccion),
     paradas: points.paradas.map((p) => p.direccion ?? null),
@@ -387,7 +399,7 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
     }
   }
   circuito.base = {
-    km: round1([...legsBase.tramosIda.map((t) => round1(t.km)), round1(legsBase.vueltaKm)].reduce((sum, km) => sum + km, 0)),
+    km: round1([...legsBase.tramosIda, ...legsBase.tramosVuelta].reduce((sum, t) => sum + round1(t.km), 0)),
     min: Math.round(legsBase.idaMin) + Math.round(legsBase.vueltaMin),
   };
   await updateRecordById(holder.id, {
@@ -531,7 +543,7 @@ export const getCircuitMapData = async (recordId, { recalcular = false, conPreci
   const last = points.paradas[points.paradas.length - 1];
   const [idaRoute, backRoute] = await Promise.all([
     calculateRoute(ida, { evitarPeajes: sinPeaje.ida }),
-    calculateRoute([last, points.base], { evitarPeajes: sinPeaje.vuelta }),
+    calculateRoute([last, ...points.vueltas, points.base], { evitarPeajes: sinPeaje.vuelta }),
   ]);
   const [peajesIda, peajesVuelta, tarifario] = await Promise.all([
     idaRoute ? peajesEnRuta(idaRoute.geometria) : [],
@@ -557,6 +569,8 @@ export const getCircuitMapData = async (recordId, { recalcular = false, conPreci
       ...points.retiros.map((p) => ({ tipo: "RETIRO", nombre: p.direccion, lat: p.lat, lng: p.lng })),
       ...points.pasos.map((p) => ({ tipo: "PASO", nombre: p.direccion, lat: p.lat, lng: p.lng })),
       ...points.paradas.map((p) => ({ tipo: "PARADA", nombre: p.direccion ?? "Parada", lat: p.lat, lng: p.lng })),
+      // La vuelta al retiro de un giro va como regreso (no como parada): la llegada se sigue midiendo en la ultima parada.
+      ...points.vueltas.map((p) => ({ tipo: "REGRESO", nombre: p.direccion, lat: p.lat, lng: p.lng })),
       { tipo: "REGRESO", nombre: points.base.nombre ?? "Lugar de espera", lat: points.base.lat, lng: points.base.lng },
     ],
     // Ida y vuelta por separado: cada una con su propia ruta (con o sin peaje) y los peajes que cruza.

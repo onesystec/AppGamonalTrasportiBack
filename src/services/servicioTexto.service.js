@@ -339,11 +339,11 @@ const findCodigosExtra = (all) => {
 export const codigoExtraDeTexto = (texto) => findCodigosExtra(messageLines(cleanText(texto))).join(" / ") || null;
 
 // Fecha y hora de un Extra Piazza (ver arriba). Solo se mira el texto de antes de la lista de paradas, para no tomar las fechas de la tabla.
-const findEtaExtra = (lines, now, avisos) => {
+const findEtaExtra = (lines, now, avisos, { giro = false } = {}) => {
   const todos = lines.split("\n");
   const corte = todos.findIndex((l) => LINEA_DE_LISTA.test(l.trim()));
   const texto = (corte >= 0 ? todos.slice(0, corte) : todos).join("\n");
-  const hora = /\bORE\s*(\d{1,2})(?:\s*[.:]\s*(\d{2}))?(?!\d)/i.exec(texto);
+  const hora = /\bORE\s*(\d{1,2})(?:\s*[.:]\s*(\d{2}))?(?!\d)/i.exec(texto) ?? (giro ? HORA_SALIDA_GIRO.exec(texto) : null);
   if (!hora || +hora[1] > 23) return null;
 
   const [ty, tm, td] = romeDay(now).split("-").map(Number);
@@ -442,20 +442,28 @@ const findLugaresExtra = (all, giro) => {
 };
 
 // Giro (26WCIMXP...): el punto de salida es la primera linea con un lugar (sin la hora ni el dia), y las paradas son las lineas de la lista.
+// La hora escrita al final de la linea de salida, sin "ORE": "LAINATE 8.30".
+const HORA_AL_FINAL = /\s+(?:alle\s+|h\.?\s*)?\d{1,2}[.:]\d{2}\s*$/i;
+const HORA_SALIDA_GIRO = /^[^\n\d]*\p{L}{3}[^\n\d]*?\s(\d{1,2})[.:](\d{2})[ \t]*$/mu;
+
 const findSalidaGiro = (all) => {
   for (const l of all) {
     if (LINEA_DE_LISTA.test(l)) break;
     if (ES_CODIGO.test(l) || ES_RUIDO_EXTRA.test(l)) continue;
-    const limpia = limpiarLugar(l);
-    if (limpia && /\p{L}{3}/u.test(limpia) && limpia.split(" ").length <= 8) return limpia;
+    const limpia = limpiarLugar(l).replace(HORA_AL_FINAL, "");
+    // "LAINATE" en un giro es la base de World Courier / Cencora (el atajo del formulario).
+    if (limpia && /\p{L}{3}/u.test(limpia) && limpia.split(" ").length <= 8) return /^lainate$/i.test(limpia) ? "Lainate World Courier/Cencora" : limpia;
   }
   return null;
 };
 
+// De donde sale el giro segun su texto, sin las lineas que agrega la app ("Magazzino: ...", "Ritiro: ...").
+export const salidaDelGiro = (texto) => findSalidaGiro(messageLines(cleanText(texto)).filter((l) => !/^(?:magazzino|ritiro)\s*:/i.test(l)));
+
 // Lineas de la lista de un giro: "718310838   CONSEGNA   CASANOVA LONATI   12   G12S4+TT+CMS" (numero, ritiro o consegna, lugar, hora y notas en columnas).
 // El lugar es la primera columna sin las siglas de la estacion o del corriere, que quedan como referencia ("PAVIA   WC MXP" -> Pavia + WC MXP).
 const SIGLAS_PARADA = /\b(?:UPS|BRU|WC|MXP|LIN|FCO|DHL|TNT|FEDEX)\b/gi;
-const HORA_PARADA = /(?:^|\s)(\d{1,2}(?:[:.]\d{2})?\s*-\s*\d{1,2}[:.]\d{2}|\d{1,2}(?:[:.]\d{2})?(?:\s*TAX\b)?)(?=\s|$)/i;
+const HORA_PARADA = /(?:^|\s)(\d{1,2}(?:[:.]\d{2})?\s*-\s*\d{1,2}(?:[:.]\d{2})?(?:\s*TAX\b)?|\d{1,2}(?:[:.]\d{2})?(?:\s*TAX\b)?)(?=\s|$)/i;
 
 export const paradasDelGiro = (text) =>
   cleanText(text)
@@ -492,15 +500,13 @@ const parseExtraPiazza = (lines, now) => {
   let paradas = [];
   if (giro) {
     ritiro = findSalidaGiro(all);
-    // "LAINATE" en un giro es la base de World Courier / Cencora (el atajo del formulario).
-    if (/^lainate$/i.test(ritiro ?? "")) ritiro = "Lainate World Courier/Cencora";
     paradas = paradasDelGiro(lines);
     consegna = paradas.length ? `Giro (${paradas.length} tappe)` : null;
     if (paradas.length > MAX_PARADAS) avisos.push(`Il giro ha ${paradas.length} tappe e nel servizio ne stanno ${MAX_PARADAS}: controlla le paradas con la descrizione.`);
   } else {
     ({ ritiro, consegna } = findLugaresExtra(all, false));
   }
-  const eta = findEtaExtra(lines, now, avisos);
+  const eta = findEtaExtra(lines, now, avisos, { giro });
   // "Fate un servizio domani" sin hora: sin fecha de retiro el servicio quedaria en el dia de hoy.
   if (!eta && /\bdomani\b/i.test(lines)) avisos.push("Il testo dice DOMANI ma senza ora: metti l'ETA con la data di domani, altrimenti il servizio resta nel giorno di oggi.");
 

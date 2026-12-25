@@ -1083,6 +1083,17 @@ export const setFaltantesExcepcionForActor = async (actor, id, { aplicar, nota }
   return toResponse(updated, actor);
 };
 
+// Cambia las paradas de un servicio ya creado y recalcula ruta y circuito (correccion de los giros, ver giro.service.js). "salida" solo se usa si
+// el servicio no tenia una; si no se encuentra en el mapa, se deja sin salida.
+export const rehacerParadas = async (record, { paradas, salida = null }) => {
+  const nueva = record.salidaLat == null && salida ? await resolveSalida(salida).catch(() => null) : null;
+  const conSalida = nueva ? { ...record, ...salidaColumns(nueva) } : record;
+  const inicio = conSalida.salidaLat != null ? { direccion: conSalida.salidaDireccion, lat: conSalida.salidaLat, lng: conSalida.salidaLng } : null;
+  const { stopsCreate, ...ruta } = await buildStopsPipeline(paradas, undefined, inicioDeRuta(conSalida, inicio), null, pasosDe(record));
+  await prisma.record.update({ where: { id: record.id }, data: { ...(nueva ? salidaColumns(nueva) : {}), ...ruta, stops: { deleteMany: {}, create: stopsCreate } } });
+  void ensureCircuitSafe(record.id, { force: true });
+};
+
 export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo = false } = {}) => {
   const record = confirmarVehiculo ? await cargaAsignacionChofer(actor, id) : await findRecordById(id);
   if (!record) {

@@ -3,6 +3,7 @@ import { prisma } from "../config/prisma.js";
 import { SOLICITUD_SERVICIOS } from "../constants/solicitudes.js";
 import { createRecord } from "./record.service.js";
 import { codigoExtraDeTexto } from "./servicioTexto.service.js";
+import { rutaDelGiro } from "./giro.service.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
 import { getSinAsignar } from "./sinAsignar.service.js";
 import { defaultSalidaFor } from "../constants/salidaPorDefecto.js";
@@ -83,6 +84,8 @@ export const crearServicioDirecto = async (solicitud, { direccionCompleta = Bool
   // Lo que manda una app conectada ya es la direccion de entrega completa (no una ciudad con calle y CAP aparte).
   const { direccion, ciudad } = direccionCompleta ? { direccion: solicitud.destinazione.trim(), ciudad: undefined } : direccionDeEntrega(solicitud);
 
+  const giro = rutaDelGiro(solicitud);
+
   const data = {
     driverId,
     vehicleId,
@@ -95,7 +98,9 @@ export const crearServicioDirecto = async (solicitud, { direccionCompleta = Bool
     codigo: codigoPreferido ?? (solicitud.servicio === "EXTRA_PIAZZA" && codigoExtraDeTexto(solicitud.descripcion) ? null : `${tipo.spedizzione}-${sello()}`),
     spedizzione: tipo.spedizzione,
     extrasPiazzaZona: zona,
-    stops: [{ direccion }],
+    // Giro: una parada por linea de la lista del mensaje y la salida en el lugar de retiro.
+    stops: giro ? giro.paradas.map((p) => ({ direccion: p })) : [{ direccion }],
+    ...(giro?.salida ? { salida: giro.salida } : {}),
     ...(ciudad ? { ciudad } : {}),
     ...(solicitud.pais ? { pais: solicitud.pais } : {}),
     ...(solicitud.km > 0 ? { kilometros: solicitud.km } : {}),
@@ -114,10 +119,12 @@ export const crearServicioDirecto = async (solicitud, { direccionCompleta = Bool
     // direccion escrita y el punto de salida como ubicacion, y una nota para que la oficina la revise.
     console.warn("[servicio-directo] se crea sin ubicar la direccion:", err.message);
     const salida = defaultSalidaFor({ spedizzione: tipo.spedizzione, extrasPiazzaZona: zona });
+    // La salida escrita puede ser justo lo que no se ubica: se deja la del tipo de servicio.
+    const { salida: _sinUbicar, ...resto } = data;
     return createRecord(
       {
-        ...data,
-        stops: [{ direccion, lat: salida.lat, lng: salida.lng }],
+        ...resto,
+        stops: data.stops.map((s) => ({ direccion: s.direccion, lat: salida.lat, lng: salida.lng })),
         descripcion: `${data.descripcion}\nATENCION: la direccion no se pudo ubicar en el mapa (se uso el punto de salida): revisarla.`,
       },
       { skipDriverCheck: true }
