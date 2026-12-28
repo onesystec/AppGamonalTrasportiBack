@@ -148,6 +148,14 @@ export const listUsers = async (actor, { cargo } = {}) => {
   return Promise.all(users.map(toUserResponse));
 };
 
+// El Responsable (ADMIN) actua sobre la cuenta de otra persona solo si es un chofer.
+export const assertResponsableSoloChofer = async (actor, targetId) => {
+  if (actor.cargo !== "ADMIN" || actor.id === targetId) return;
+  const target = await findUserById(targetId);
+  if (!target) throw new AppError("Usuario no encontrado", 404);
+  if (target.cargo !== "CHOFER") throw new AppError("Un Responsable solo gestiona cuentas de choferes", 403);
+};
+
 export const getUserById = async (actor, id) => {
   const user = await findUserById(id);
   if (!user) {
@@ -264,9 +272,9 @@ export const updateUser = async (actor, targetId, data) => {
     }
   }
 
-  if (payload.password && actor.cargo !== "OWNER") {
-    // La clave de otra persona la cambia solo el Admin (OWNER): ni Responsables ni Recursos Humanos.
-    throw new AppError("Solo un Admin puede cambiar contrasenas", 403);
+  // La clave de otra persona: el Admin (OWNER) la de cualquiera; el Responsable (ADMIN) solo la de un chofer. Recursos Humanos, ninguna.
+  if (payload.password && actor.cargo !== "OWNER" && !(actor.cargo === "ADMIN" && target.cargo === "CHOFER")) {
+    throw new AppError("No puedes cambiar la contrasena de esta cuenta", 403);
   }
   if (payload.password) {
     // La oficina cambia la clave de otra persona: sus sesiones abiertas dejan de valer (passwordChangedAt).

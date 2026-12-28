@@ -127,11 +127,11 @@ router.delete(
   remove
 );
 
-// Accesos con huella / Face ID de otra persona: los ve y los corta solo el Admin (como las claves de otros).
-router.get("/:id/dispositivos", validate(idParamSchema, "params"), authorize("OWNER"), listDispositivosUsuarioHandler);
-router.delete("/:id/dispositivos", validate(idParamSchema, "params"), authorize("OWNER"), revocarDispositivosUsuarioHandler);
-router.get("/:id/fusion/preview", validate(idParamSchema, "params"), authorize("OWNER"), validate(fusionSchema, "query"), fusionPreviewHandler);
-router.post("/:id/fusion", validate(idParamSchema, "params"), authorize("OWNER"), validate(fusionSchema), fusionHandler);
+// Accesos con huella / Face ID y fichas duplicadas: el Admin, los de cualquiera; el Responsable, solo los de choferes (se comprueba dentro).
+router.get("/:id/dispositivos", validate(idParamSchema, "params"), authorize("OWNER", "ADMIN"), listDispositivosUsuarioHandler);
+router.delete("/:id/dispositivos", validate(idParamSchema, "params"), authorize("OWNER", "ADMIN"), revocarDispositivosUsuarioHandler);
+router.get("/:id/fusion/preview", validate(idParamSchema, "params"), authorize("OWNER", "ADMIN"), validate(fusionSchema, "query"), fusionPreviewHandler);
+router.post("/:id/fusion", validate(idParamSchema, "params"), authorize("OWNER", "ADMIN"), validate(fusionSchema), fusionHandler);
 
 router.post(
   "/:id/avatar",

@@ -44,6 +44,7 @@ const validar = async (actor, destinoId, origenId) => {
   if (!destino || !origen) throw new AppError("Usuario no encontrado", 404);
   if (origen.cargo !== "CHOFER") throw new AppError("El duplicado tiene que ser un chofer", 400);
   if (destino.cargo === "CLIENTE") throw new AppError("La ficha que se conserva no puede ser un usuario cliente", 400);
+  if (actor.cargo === "ADMIN" && destino.cargo !== "CHOFER") throw new AppError("Un Responsable solo fusiona fichas de choferes", 403);
   return { destino, origen };
 };
 

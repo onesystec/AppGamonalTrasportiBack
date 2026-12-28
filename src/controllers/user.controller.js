@@ -15,6 +15,7 @@ import {
   updateMyReperibilidad,
   updateUser,
   uploadUserAvatar,
+  assertResponsableSoloChofer,
 } from "../services/user.service.js";
 import { fusionarChoferes, previewFusion } from "../services/fusionChoferes.service.js";
 import { getMyGpsRespaldo, recordMyBackupLocation, setMyGpsRespaldo } from "../services/gpsRespaldo.service.js";
@@ -140,12 +141,14 @@ export const fusionHandler = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data });
 });
 
-// Accesos con huella / Face ID de un usuario (solo el Admin, ver user.routes.js).
+// Accesos con huella / Face ID de un usuario (Admin; Responsable solo de choferes).
 export const listDispositivosUsuarioHandler = asyncHandler(async (req, res) => {
+  await assertResponsableSoloChofer(req.user, req.params.id);
   res.status(200).json({ success: true, data: { dispositivos: await listarDispositivos(req.params.id) } });
 });
 
 export const revocarDispositivosUsuarioHandler = asyncHandler(async (req, res) => {
+  await assertResponsableSoloChofer(req.user, req.params.id);
   res.status(200).json({ success: true, data: { revocados: await revocarDispositivos(req.params.id) } });
 });
 
