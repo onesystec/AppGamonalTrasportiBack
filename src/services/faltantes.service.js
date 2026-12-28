@@ -12,11 +12,21 @@ const dayKey = (vehicleId, day) => `${vehicleId}|${day}`;
 // Datos para evaluar un grupo de servicios: peajes asignados por tramo y, por vehiculo y dia, los litros
 // estimados de todos sus servicios, los comprobantes de combustible y si alguien declaro "no fue necesario".
 // Deja el resultado en cada servicio (faltantesCounts / faltantesDay) para que computeFaltantes lo use.
-export const attachFaltantes = async (records) => {
-  // Los servicios compactados en un viaje se evaluan juntos: el principal declara por todo el viaje.
-  await attachCompactados(records);
+// yaPedidos: los mancatos por tramo, si quien llama ya los pidio (son de todos los servicios, asi que puede pedirlos a la vez que la lista).
+export const attachFaltantes = async (records, { mancatoGroups: yaPedidos } = {}) => {
   const evaluables = records.filter((r) => r.vehicleId && isEvaluable(r));
-  const mancatoGroups = evaluables.length > 0 ? await groupMancatosByRecord() : [];
+  const vehicleIds = [...new Set(evaluables.map((r) => r.vehicleId))];
+  const times = evaluables.map((r) => new Date(r.fechaServicio).getTime());
+  const gte = new Date(Math.min(...times) - DAY_MS);
+  const lt = new Date(Math.max(...times) + 2 * DAY_MS);
+  // Las lecturas no dependen entre si: se piden a la vez.
+  const [mancatoGroups, finished, fuel] = await Promise.all([
+    evaluables.length > 0 ? (yaPedidos ?? groupMancatosByRecord()) : [],
+    evaluables.length > 0 ? findFinishedForVehicles({ vehicleIds, gte, lt }) : [],
+    evaluables.length > 0 ? findFuelForVehicles({ vehicleIds, gte, lt }) : [],
+    // Los servicios compactados en un viaje se evaluan juntos: el principal declara por todo el viaje.
+    attachCompactados(records),
+  ]);
   const mancatosByRecord = new Map();
   for (const g of mancatoGroups) {
     const entry = mancatosByRecord.get(g.recordId) ?? { mancatoIda: 0, mancatoVuelta: 0, mancatoSinTramo: 0 };
@@ -28,14 +38,6 @@ export const attachFaltantes = async (records) => {
 
   const days = new Map();
   if (evaluables.length > 0) {
-    const vehicleIds = [...new Set(evaluables.map((r) => r.vehicleId))];
-    const times = evaluables.map((r) => new Date(r.fechaServicio).getTime());
-    const gte = new Date(Math.min(...times) - DAY_MS);
-    const lt = new Date(Math.max(...times) + 2 * DAY_MS);
-    const [finished, fuel] = await Promise.all([
-      findFinishedForVehicles({ vehicleIds, gte, lt }),
-      findFuelForVehicles({ vehicleIds, gte, lt }),
-    ]);
     const entryOf = (key) => {
       if (!days.has(key)) days.set(key, { litros: 0, servicios: 0, comprobantes: 0, declarado: false });
       return days.get(key);

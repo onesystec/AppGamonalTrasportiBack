@@ -33,7 +33,7 @@ import { computeFaltantes } from "../utils/faltantes.js";
 import { attachFaltantes } from "./faltantes.service.js";
 import { effectiveFuel, fuelNeedsAudit } from "../utils/fuelCost.js";
 import { effectiveTolls } from "../utils/tollCost.js";
-import { sumMancatosByRecord } from "../models/mancato.model.js";
+import { groupMancatosByRecord, sumMancatosByRecord } from "../models/mancato.model.js";
 import { findVehicleById } from "../models/vehicle.model.js";
 import { kmFacturables } from "../utils/kmFacturables.js";
 import { precioKmAutomatico } from "./tarifas.service.js";
@@ -380,9 +380,9 @@ const toTollSummary = (record) => {
 
 // Suma y cantidad de comprobantes de combustible y de peajes (mancatos) por servicio para los listados (sin traer
 // cada uno).
-const attachFuel = async (records) => {
-  if (records.length === 0) return records;
-  const [groups, mancatoGroups] = await Promise.all([groupFuelByRecord(), sumMancatosByRecord()]);
+const loadFuelTotals = () => Promise.all([groupFuelByRecord(), sumMancatosByRecord()]);
+
+const applyFuelTotals = (records, [groups, mancatoGroups]) => {
   const byRecord = new Map(groups.map((g) => [g.recordId, g]));
   const mancatosByRecord = new Map(mancatoGroups.map((g) => [g.recordId, g]));
   for (const record of records) {
@@ -394,6 +394,14 @@ const attachFuel = async (records) => {
     record.mancatoCount = mancatos?._count._all ?? 0;
   }
   return records;
+};
+
+const attachFuel = async (records) => (records.length === 0 ? records : applyFuelTotals(records, await loadFuelTotals()));
+
+// Lista con sus totales y faltantes. Los totales y los mancatos por tramo son de todos los servicios, asi que se piden a la vez que la lista.
+const conExtras = async (consulta) => {
+  const [records, totals, mancatoGroups] = await Promise.all([consulta, loadFuelTotals(), groupMancatosByRecord()]);
+  return attachFaltantes(applyFuelTotals(records, totals), { mancatoGroups });
 };
 
 // Que le falta subir al servicio (peajes de ida/vuelta, combustible). Si el listado no trajo los datos para
@@ -844,7 +852,7 @@ export const exportRecordsForActor = async (actor, filters) => {
 export const listRecordsForActor = async (actor, dateRange) => {
   const driverId = seesAllRecords(actor) ? undefined : actor.id;
   const spedizzioneFilter = listFilterForActor(actor);
-  const records = await attachFaltantes(await attachFuel(await findRecords({ driverId, dateRange, spedizzioneFilter })));
+  const records = await conExtras(findRecords({ driverId, dateRange, spedizzioneFilter }));
   return records.map((record) => toResponse(record, actor));
 };
 
@@ -925,19 +933,15 @@ export const listRecordsResumenForActor = async (actor, dateRange) => {
   if (!isPrivileged(actor)) return listRecordsForActor(actor, dateRange);
   // Con attachFaltantes (peajes por tramo y viajes compactados) cada servicio lleva su peaje estimado, igual que en el listado completo: sin esto el
   // dashboard (Costos operativos y ganancia) solo sumaba los mancatos y no el respaldo estimado.
-  const records = await attachFaltantes(
-    await attachFuel(await findRecordsResumen({ dateRange, spedizzioneFilter: listFilterForActor(actor) }))
-  );
+  const records = await conExtras(findRecordsResumen({ dateRange, spedizzioneFilter: listFilterForActor(actor) }));
   return records.map(toResumenResponse);
 };
 
 export const listRecordsSummaryForActor = async (actor, dateRange) => {
   const driverId = seesAllRecords(actor) ? undefined : actor.id;
   const spedizzioneFilter = listFilterForActor(actor);
-  const records = await findRecordsSummary({ driverId, dateRange, spedizzioneFilter });
   // Cada fila lleva "faltante": true si ese servicio terminado tiene algo sin subir (la lista marca el dia).
-  await attachFuel(records);
-  await attachFaltantes(records);
+  const records = await conExtras(findRecordsSummary({ driverId, dateRange, spedizzioneFilter }));
   return records.map(({ vehicle, vehicleId, rutaDistanciaKm, sinPeajeIda, sinPeajeVuelta, sinCombustible, faltantesExcepcion, fuelSum, fuelCount, mancatoSum, mancatoCount, faltantesCounts, faltantesDay, compactado, compactadoMembers, faltantesGrupo, faltantesMiembro, ...row }) => ({
     ...row,
     compactado: compactado ? { id: compactado.id, orden: compactado.orden, total: compactado.total, principal: compactado.principal } : null,

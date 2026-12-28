@@ -1092,24 +1092,27 @@ const AREA_C_KEY = { DHL: "dhl-milano", EXTRAS_PIAZZA: "piazza-milano" };
 
 export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
   if (!canManageFinance(actor)) throw new AppError("No autorizado", 403);
-  await ensureKmhPago();
   const meses = [];
   for (let m = desde; m <= hasta && meses.length < MAX_MESES_PAGO; m = shiftMonth(m, 1)) meses.push(m);
   const areaKeys = actorAreaKeys(actor) ?? undefined;
-  const costos = await getCostosEstimados();
+  const [, costos] = await Promise.all([ensureKmhPago(), getCostosEstimados()]);
   const delMes = async (month) => {
     const { from, to } = windowFor(month, month);
-    const rows = await findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then(attachPeajesEstimados).then((list) => list.map(withEffectiveTolls));
+    const tarifa = tariffForMonth(month);
+    // Las lecturas del mes no dependen entre si: se piden a la vez.
+    const [rows, todasLasAreas, extra] = await Promise.all([
+      findRecordsDetailed({ from, to, areaWhere: recordAreaWhere(actor) }).then(attachPeajesEstimados).then((list) => list.map(withEffectiveTolls)),
+      tarifa.pagoPorCategoria && areaKeys !== undefined ? serviciosDelMesTodasAreas(month) : null,
+      approvedByDriverForMonth(month, { areaKeys }),
+    ]);
     const records = rows.filter((r) => monthOfRecord(r) === month && isPayable(r));
     const viajes = buildViajeContext(records);
-    const tarifa = tariffForMonth(month);
     // Desde Octubre 2026: el pago es el calculo por categoria, repartido entre los servicios de cada chofer (ver pagoCategoriaDelMes).
     let categoria = null;
     if (tarifa.pagoPorCategoria) {
-      const base = areaKeys !== undefined ? await serviciosDelMesTodasAreas(month) : { records, viajes };
+      const base = todasLasAreas ?? { records, viajes };
       categoria = await pagoCategoriaDelMes(month, base.records, base.viajes);
     }
-    const extra = await approvedByDriverForMonth(month, { areaKeys });
     let adicionales = 0;
     for (const a of extra.values()) adicionales += a.horasDia * tarifa.horaDiaEur + a.horasNoche * tarifa.horaNocheEur;
     return {
@@ -1153,12 +1156,13 @@ export const getPagoServiciosForActor = async (actor, { desde, hasta }) => {
       adicionales: round2(adicionales),
     };
   };
-  const resultados = [];
-  for (let i = 0; i < meses.length; i += 4) resultados.push(...(await Promise.all(meses.slice(i, i + 4).map(delMes))));
-
+  const porMes = async () => {
+    const lista = [];
+    for (let i = 0; i < meses.length; i += 4) lista.push(...(await Promise.all(meses.slice(i, i + 4).map(delMes))));
+    return lista;
+  };
   // Area C: entradas del rango con su estado de pago; el dia es el de Roma. Las pagadas son gasto (a "areaCEur" cada una).
-  const ventana = windowFor(meses[0], meses[meses.length - 1]);
-  const entradas = await findEntriesInRange(ventana);
+  const [resultados, entradas] = await Promise.all([porMes(), findEntriesInRange(windowFor(meses[0], meses[meses.length - 1]))]);
   const areaC = entradas
     .map((e) => ({ id: e.id, targa: e.targa, enteredAt: e.enteredAt, pagado: e.pagado, paidAt: e.paidAt, areaKey: AREA_C_KEY[e.vehicle?.area] ?? null }))
     .filter((e) => meses.includes(romeDay(e.enteredAt).slice(0, 7)))
