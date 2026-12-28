@@ -12,6 +12,7 @@ import { targaParaCliente, targasVisiblesDe } from "../utils/visibilidadCliente.
 import { LIMITES_VIVO, recorta } from "./collegamentoVivo.service.js";
 import { TIPO_TEXTO_EXTRA } from "./lecturaTexto.js";
 import { getSignedUrlForKey } from "./storage.service.js";
+import { aVistaCliente, MARCA_DE_PASE, SIN_TRAMOS_DE_PASE } from "./relevoCliente.service.js";
 
 // Tipos de servicio (DHL Milano, Extras Piazza Roma, AB Service...) cuyos registros puede ver una app conectada (App Piazza). El Owner marca los TIPOS con casillas
 // (Collegamento.areasCondivise); todo registro de un tipo marcado, tambien los que se creen despues, sale en la consulta de la otra app.
@@ -247,7 +248,10 @@ const SELECT_REMOTO = {
   driver: { select: { nombre: true, apellido: true, correoElectronico: true } },
   vehicle: { select: { targa: true } },
   stops: { orderBy: { orden: "asc" }, select: { orden: true, direccion: true, lat: true, lng: true } },
+  ...MARCA_DE_PASE,
 };
+// Lo que se toma de quien lleva ahora un paquete pasado entre choferes.
+const DEL_ULTIMO_TRAMO = { updatedAt: true, files: SELECT_REMOTO.files, driver: SELECT_REMOTO.driver, vehicle: SELECT_REMOTO.vehicle };
 
 // Los filtros de permisos son los mismos para la lista y para las fotos.
 const soloCompartidos = (riga) => {
@@ -272,7 +276,7 @@ export const registriCondivisi = async (riga, { mese, cursor, limite = 100 } = {
   const permisos = soloCompartidos(riga);
   const tope = Math.min(limite, MAX_PAGINA_REMOTA);
   const filas = await prisma.record.findMany({
-    where: { ...permisos, ...(mese ? { fechaServicio: rangoMes(mese) } : {}) },
+    where: { ...permisos, ...SIN_TRAMOS_DE_PASE, ...(mese ? { fechaServicio: rangoMes(mese) } : {}) },
     orderBy: [{ fechaServicio: "desc" }, { id: "desc" }],
     take: tope + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -282,7 +286,7 @@ export const registriCondivisi = async (riga, { mese, cursor, limite = 100 } = {
   const textos = await textosDeLectura(pagina);
   const visibles = await targasVisiblesDe(riga.vehiculosCondivisos);
   const registri = [];
-  for (const r of pagina) {
+  for (const r of await aVistaCliente(pagina, DEL_ULTIMO_TRAMO)) {
     try {
       // Solo los que llegaron por ESTA conexion llevan el id del servicio en la otra app (y su ritiro).
       const s = r.solicitud;
@@ -299,13 +303,13 @@ export const registriCondivisi = async (riga, { mese, cursor, limite = 100 } = {
 // Fotos de un registro compartido, con enlaces firmados de R2 (no se guardan ni se escriben en los logs). 404 tambien si el tipo no esta compartido.
 export const fotoDelRegistro = async (riga, registroId, { firma = getSignedUrlForKey } = {}) => {
   const permisos = soloCompartidos(riga);
-  const registro = await prisma.record.findFirst({
+  const archivos = { where: { tipoArchivo: { in: TIPOS_FOTO } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, tipoArchivo: true, archivoKey: true, createdAt: true } };
+  const encontrado = await prisma.record.findFirst({
     where: { id: registroId, ...permisos },
-    select: {
-      files: { where: { tipoArchivo: { in: TIPOS_FOTO } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, tipoArchivo: true, archivoKey: true, createdAt: true } },
-    },
+    select: { id: true, estado: true, files: archivos, ...MARCA_DE_PASE },
   });
-  if (!registro) throw new AppError("Registro non trovato", 404);
+  if (!encontrado) throw new AppError("Registro non trovato", 404);
+  const [registro] = await aVistaCliente([encontrado], { files: archivos });
   const foto = await Promise.all(
     fotosDe(registro.files).map(async (f) => ({
       id: f.id,

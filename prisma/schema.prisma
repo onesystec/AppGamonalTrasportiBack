@@ -761,6 +761,11 @@ model Record {
   // Donde se paso el paquete (ciudad o direccion), en la continuacion: con eso se calcula el circuito de cada chofer (el que
   // entrego llega hasta ahi y vuelve a su base; el que recibio sale de la suya, pasa por ahi, entrega y vuelve).
   traspasoLugar    String?
+  // Desde donde fue quien recibio: "SALIDA" (su punto de salida), "ENTREGA" (venia de otra entrega: van en el mismo viaje compacto) o la
+  // direccion que escribio. Los traspasos sin este dato (anteriores) se calculan como antes.
+  traspasoDesde    String?
+  // Codigos (QR o numero) con los que un chofer ofrece el paquete a otro (ver PasePaquete).
+  pases            PasePaquete[]
 
   // Servicios compactados: un mismo chofer hace 2 o mas servicios en un solo viaje. Comparten compactadoId y
   // compactadoOrden es el orden de las paradas del viaje; el 1 es el servicio principal: ahi se carga UNA sola
@@ -1838,4 +1843,27 @@ model LecturaComprobante {
   @@index([tipo, confirmadoAt])
   @@index([userId, createdAt])
   @@map("lecturas_comprobante")
+}
+
+// Pase de paquete entre choferes: quien lo tiene genera un codigo (se muestra como QR) y quien lo recibe lo confirma. Hasta que se confirma,
+// el paquete sigue siendo de quien lo ofrecio.
+model PasePaquete {
+  id           String    @id @default(uuid())
+  recordId     String
+  record       Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  deId         String
+  // Chofer elegido de la lista; null = lo puede recibir quien tenga el codigo.
+  paraId       String?
+  codigo       String
+  lugar        String
+  expiraAt     DateTime
+  confirmadoAt DateTime?
+  recibidoPorId String?
+  canceladoAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([codigo])
+  @@index([recordId])
+  @@index([paraId])
+  @@map("pases_paquete")
 }

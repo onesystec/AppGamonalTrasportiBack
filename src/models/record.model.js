@@ -15,6 +15,7 @@ const TRASPASO_SELECT = {
       driverId: true,
       traspasoHora: true,
       traspasoLugar: true,
+      traspasoDesde: true,
       horasEstado: true,
       horaInicioReal: true,
       driver: PERSON,

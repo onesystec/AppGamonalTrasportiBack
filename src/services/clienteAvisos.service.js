@@ -4,6 +4,7 @@ import { recordAreaKey, recordAreaWhere } from "../utils/areaAccess.js";
 import { romeHHMM } from "../utils/romeTime.js";
 import { esTargaVisible, targasVisiblesDe } from "../utils/visibilidadCliente.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
+import { comoServicioOriginal } from "./relevoCliente.service.js";
 
 // Avisos al celular de los usuarios de una empresa cliente (casilla AVISOS), en italiano: cuando su servicio sale, cuando se atrasa (en camino, o ya pasada
 // la ETA sin haber llegado), cuando llega y cuando se entrega. Los dispara el monitor de seguimiento (cada pocos minutos, ver runSeguimientoAlerts). Cada aviso se manda una sola vez
@@ -44,7 +45,7 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
     where: { AND: [{ OR: alcance }, { estado: "CONSEGNATO", updatedAt: { gte: new Date(now - ENTREGADO_RECIENTE_MS) } }] },
     select: { id: true, codigo: true, clientId: true, spedizzione: true, extrasPiazzaZona: true, vehicle: { select: { targa: true } } },
   });
-  const entregados = entregadosRaw
+  const entregados = (await comoServicioOriginal(entregadosRaw))
     .map((r) => ({ ...r, destinatarios: recipientsOf(r.clientId, recordAreaKey(r)) }))
     .filter((r) => r.destinatarios.length > 0);
 
@@ -59,7 +60,7 @@ export const processClienteAvisos = async (servicios, now, { retrasoAvisoMin = 5
     },
     select: { id: true, codigo: true, eta: true, clientId: true, spedizzione: true, extrasPiazzaZona: true, vehicle: { select: { targa: true } } },
   });
-  const atrasados = atrasadosRaw
+  const atrasados = (await comoServicioOriginal(atrasadosRaw))
     .filter((r) => !enCaminoIds.has(r.id))
     .map((r) => ({ ...r, destinatarios: recipientsOf(r.clientId, recordAreaKey(r)) }))
     .filter((r) => r.destinatarios.length > 0);

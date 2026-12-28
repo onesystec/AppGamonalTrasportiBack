@@ -12,10 +12,12 @@ import { purgeFilesForRecord } from "./recordFile.service.js";
 const personName = (p) => (p ? `${p.nombre} ${p.apellido}` : "otro chofer");
 
 // Codigo de la continuacion: el del original + "-R" (o "-R2", ... si ya existe).
-const nextContinuationCode = async (codigo) => {
-  let candidate = `${codigo}-R`;
+export const nextContinuationCode = async (codigo) => {
+  // En una cadena de pases se numera sobre el codigo original (X-R, X-R2...), no X-R-R.
+  const base = codigo.replace(/-R\d*$/, "");
+  let candidate = `${base}-R`;
   for (let n = 2; await prisma.record.findUnique({ where: { codigo: candidate }, select: { id: true } }); n += 1) {
-    candidate = `${codigo}-R${n}`;
+    candidate = `${base}-R${n}`;
   }
   return candidate;
 };
@@ -52,6 +54,10 @@ export const syncRelevoForRecord = async (record, relevoDriverId, assignedDriver
     if (!existing) return;
     if (existing.horasEstado || existing.horaInicioReal) {
       throw new AppError("El chofer que termino el servicio ya cargo sus horas: no se puede quitar", 409);
+    }
+    // Borrarlo se llevaria en cascada lo que vino despues.
+    if (await prisma.record.count({ where: { servicioOrigenId: existing.id } })) {
+      throw new AppError("Ese chofer ya le paso el paquete a otro: borra primero el ultimo tramo", 409);
     }
     await purgeFilesForRecord(existing.id);
     await deleteRecordById(existing.id);
@@ -97,6 +103,7 @@ export const syncRelevoForRecord = async (record, relevoDriverId, assignedDriver
     codigo: await nextContinuationCode(record.codigo),
     servicioOrigenId: record.id,
     traspasoLugar: lugar || null,
+    traspasoDesde: "SALIDA",
     driverId: relevoDriverId,
     aceptacionChofer: "PENDIENTE",
     // Normalmente viene con su propio vehiculo; si no tiene uno asignado, el mismo del servicio.

@@ -14,6 +14,7 @@ import { sendPushToUserIds } from "./pushNotification.service.js";
 import { BRENNERO, FREJUS } from "../constants/brennero.js";
 import { calculateRoute } from "./routing.service.js";
 import { getFreshVehiclePositionByTarga } from "./velocityFleet.service.js";
+import { comoServicioOriginal } from "./relevoCliente.service.js";
 
 // Seguimiento en vivo de los servicios en camino. La posicion sale, por orden, del GPS del vehiculo (Velocity Fleet y, si ese
 // no lo tiene, OneSystec), del GPS del celular del chofer (respaldo, solo si lo autorizo) o, si no hay ninguno, de un recorrido
@@ -597,7 +598,7 @@ export const runSeguimientoAlerts = async (now = Date.now()) => {
       const { visibles } = await filtrarParaOficina(servicios, { now });
       await processAlerts(visibles, now);
       // Avisos a los usuarios de empresas cliente: un fallo aca no afecta a los avisos de la oficina.
-      await processClienteAvisos(servicios, now, { retrasoAvisoMin: RETRASO_AVISO_MIN }).catch((err) =>
+      await processClienteAvisos(await comoServicioOriginal(servicios), now, { retrasoAvisoMin: RETRASO_AVISO_MIN }).catch((err) =>
         console.error("[seguimiento] no se pudieron mandar los avisos a clientes:", err.message)
       );
       return servicios;

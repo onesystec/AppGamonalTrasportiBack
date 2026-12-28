@@ -165,7 +165,52 @@ const driverBase = (driver) => {
   return { nombre: place.nombre, direccion: place.direccion, lat: place.lat, lng: place.lng, fuente: "zona del chofer" };
 };
 
+const ubicar = async (direccion) => {
+  const text = direccion?.trim();
+  if (!text) return null;
+  try {
+    const found = await geocodeAddress(text);
+    return { direccion: text, lat: found.lat, lng: found.lng };
+  } catch {
+    return null;
+  }
+};
+
+// Traspasos hechos con "desde donde va quien recibe" guardado (ver Record.traspasoDesde): cada chofer sale de donde esta, pasa por donde
+// recibe o entrega el paquete y vuelve a su punto de salida:
+//  - quien lo entrega: salida -> retiro -> lugar del pase -> salida;
+//  - quien lo recibe: salida (u otro lugar donde estaba) -> lugar del pase -> paradas -> salida;
+//  - quien lo recibe y lo vuelve a pasar: salida -> lugar donde lo recibio -> lugar donde lo paso -> salida.
+const esPaseConDesde = (record) => Boolean(record.traspasoDesde || record.continuaciones?.[0]?.traspasoDesde);
+const DESDE_FIJOS = ["SALIDA", "ENTREGA"];
+
+const pasePoints = async (record) => {
+  const driver = await prisma.user.findUnique({ where: { id: record.driverId }, select: { grupo: true, area: true } });
+  const salida = { ...driverBase(driver), nombre: "Punto de salida" };
+  const siguiente = record.continuaciones?.[0] ?? null;
+  const recibido = record.servicioOrigenId ? await ubicar(record.traspasoLugar) : null;
+  const entregado = siguiente ? await ubicar(siguiente.traspasoLugar) : null;
+  if ((record.servicioOrigenId && !recibido) || (siguiente && !entregado)) return null;
+  if (!siguiente && ((record.stops ?? []).length === 0 || placedStops(record).length !== record.stops.length)) return null;
+
+  let base = salida;
+  if (record.traspasoDesde && !DESDE_FIJOS.includes(record.traspasoDesde)) {
+    const otro = await ubicar(record.traspasoDesde);
+    if (!otro) return null;
+    base = { nombre: otro.direccion, direccion: otro.direccion, lat: otro.lat, lng: otro.lng, fuente: "declarado" };
+  }
+  const retiro = recibido ?? retiroDe(record) ?? pickupOf(record);
+  return {
+    base,
+    fin: salida,
+    retiros: distanceMeters(base, retiro) > CIRCUIT_SAME_PLACE_M ? [retiro] : [],
+    paradas: entregado ? [entregado] : placedStops(record),
+    pasos: [],
+  };
+};
+
 export const traspasoPoints = async (record) => {
+  if (esPaseConDesde(record)) return pasePoints(record);
   const entrega = !record.servicioOrigenId;
   const lugarText = (entrega ? record.continuaciones?.[0]?.traspasoLugar : record.traspasoLugar)?.trim();
   if (!lugarText) return null;
@@ -194,41 +239,50 @@ export const traspasoPoints = async (record) => {
 // anulo, y alli recibio el paquete de otro chofer en vez de volver al lugar de espera). El recorrido real es:
 //   lugar de espera -> retiro del anulado -> lugar del traspaso -> paradas del servicio recibido -> lugar de espera
 // El anulado no entrega (su parada no se alcanzo) y el recibido NO sale de la base: sigue desde el lugar donde ya estaba el chofer.
-export const esViajeConRecibido = (members) => members.some((m) => m.servicioOrigenId) && members.some((m) => m.estado === "ANNULLATO");
+const esAnuladoConRecibido = (members) => members.some((m) => m.servicioOrigenId) && members.some((m) => m.estado === "ANNULLATO");
+// Viaje compacto con un traspaso: el de un anulado, o uno en el que el chofer recibio (viniendo de su entrega anterior) o paso un paquete.
+export const esViajeConRecibido = (members) => esAnuladoConRecibido(members) || members.some(esPaseConDesde);
 
 const viajeConRecibidoPoints = async (members) => {
   const base = await baseDe(members[0]);
   const retiros = [];
   const paradas = [];
-  // Cada servicio recibido: donde se paso el paquete (dato de la continuacion), ya ubicado en el mapa.
+  // Cada servicio recibido: donde se paso el paquete (dato de la continuacion), ya ubicado en el mapa. "fin": la ultima parada de cada uno.
   const lugares = new Map();
+  const fin = new Map();
   for (const m of members) {
+    const siguiente = m.continuaciones?.[0];
     if (m.servicioOrigenId) {
-      const text = m.traspasoLugar?.trim();
-      if (!text) return null;
-      try {
-        const found = await geocodeAddress(text);
-        lugares.set(m.id, { direccion: text, lat: found.lat, lng: found.lng });
-      } catch {
-        return null;
-      }
-      if ((m.stops ?? []).length === 0 || placedStops(m).length !== m.stops.length) return null;
-    } else if (m.estado !== "ANNULLATO" && ((m.stops ?? []).length === 0 || placedStops(m).length !== m.stops.length)) {
+      const lugar = await ubicar(m.traspasoLugar);
+      if (!lugar) return null;
+      lugares.set(m.id, lugar);
+    }
+    let propias = placedStops(m);
+    // Quien lo vuelve a pasar no llega a sus paradas: termina donde lo entrego.
+    if (siguiente && esPaseConDesde(m)) {
+      const entregado = await ubicar(siguiente.traspasoLugar);
+      if (!entregado) return null;
+      propias = [entregado];
+    } else if (m.estado !== "ANNULLATO" && ((m.stops ?? []).length === 0 || propias.length !== m.stops.length)) {
       return null;
     }
-  }
-  for (const m of members) {
-    if (m.servicioOrigenId) {
-      paradas.push(lugares.get(m.id), ...placedStops(m));
-      continue;
-    }
-    const pickup = retiroDe(m);
+    const pickup = m.servicioOrigenId ? null : retiroDe(m);
     if (pickup && distanceMeters(base, pickup) > CIRCUIT_SAME_PLACE_M && !retiros.some((r) => distanceMeters(r, pickup) <= CIRCUIT_SAME_PLACE_M)) retiros.push(pickup);
     // Un anulado no entrego: sus paradas no se recorrieron.
-    if (m.estado !== "ANNULLATO") paradas.push(...placedStops(m));
+    const recorridas = [...(m.servicioOrigenId ? [lugares.get(m.id)] : []), ...(m.estado !== "ANNULLATO" ? propias : [])];
+    paradas.push(...recorridas);
+    fin.set(m.id, recorridas.at(-1)?.direccion);
   }
   if (paradas.length === 0) return null;
-  return { base, retiros, paradas, pasos: [], lugares: members.filter((m) => m.servicioOrigenId).map((m) => ({ codigo: m.codigo, lugar: lugares.get(m.id).direccion })) };
+  return {
+    base,
+    retiros,
+    paradas,
+    pasos: [],
+    lugares: members.filter((m) => m.servicioOrigenId).map((m) => ({ codigo: m.codigo, lugar: lugares.get(m.id).direccion })),
+    // Para repartir un viaje con pases: cada servicio, en orden, hasta su ultima parada.
+    cortes: esAnuladoConRecibido(members) ? null : members.map((m) => ({ codigo: m.codigo, hasta: fin.get(m.id) })),
+  };
 };
 
 // El tramo del circuito del viaje que le toca a un servicio recibido: desde el lugar del traspaso en adelante (no sale de la base).
@@ -248,10 +302,10 @@ export const circuitoDeServicio = (record, circuito) => {
 // Ruta de ida (base -> retiros -> paradas) y de vuelta (ultima parada -> base). Si el chofer declaro que no uso peaje de ida o de
 // vuelta, ese sentido se calcula sin autopistas de pago (sinPeaje). Sin servidor de rutas se estima en linea recta (con un factor), y
 // queda marcado.
-const routeLegs = async ({ base, retiros, paradas, pasos, vueltas = [] }, sinPeaje = {}) => {
+const routeLegs = async ({ base, retiros, paradas, pasos, vueltas = [], fin = base }, sinPeaje = {}) => {
   // Con Brennero o Frejus, solo la ida pasa por ahi (antes de las paradas del exterior); la vuelta va directo al lugar de espera.
   const ida = [base, ...retiros, ...pasos, ...paradas];
-  const vuelta = [paradas[paradas.length - 1], ...vueltas, base];
+  const vuelta = [paradas[paradas.length - 1], ...vueltas, fin];
   const [idaRoute, backRoute] = await Promise.all([
     calculateRoute(ida, { evitarPeajes: Boolean(sinPeaje.ida) }),
     calculateRoute(vuelta, { evitarPeajes: Boolean(sinPeaje.vuelta) }),
@@ -341,7 +395,7 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
   const sinPeaje = sinPeajeOf(members);
   // Los peajes declarados entran en la firma: si el chofer cambia lo que declaro, el circuito se vuelve a calcular.
   const vueltas = points.vueltas ?? [];
-  const firma = [points.base, ...points.retiros, ...points.paradas, ...vueltas].map(pointKey).join("|") + `|peaje:${sinPeaje.ida ? 1 : 0}${sinPeaje.vuelta ? 1 : 0}` + points.pasos.map((p) => `|${p.clave}`).join("");
+  const firma = [points.base, ...points.retiros, ...points.paradas, ...vueltas, ...(points.fin ? [points.fin] : [])].map(pointKey).join("|") + `|peaje:${sinPeaje.ida ? 1 : 0}${sinPeaje.vuelta ? 1 : 0}` + points.pasos.map((p) => `|${p.clave}`).join("");
   // "idaRevisar" distingue el formato actual de los peajes (pagos) del anterior (casetas sueltas): los viejos se recalculan.
   // "rodeo" marca los calculados evitando la ciudad tramo por tramo: los de antes se rehacen solo si el servicio sigue en suspenso (los ya
   // hechos conservan sus km).
@@ -370,9 +424,9 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
         km: round1(legs.tramosIda[i].km),
         min: Math.round(legs.tramosIda[i].min),
       })),
-      ...[...vueltas, points.base].map((to, i) => ({
+      ...[...vueltas, points.fin ?? points.base].map((to, i, all) => ({
         desde: i === 0 ? points.paradas[points.paradas.length - 1].direccion : vueltas[i - 1].direccion,
-        hasta: to === points.base ? to.nombre : to.direccion,
+        hasta: i === all.length - 1 ? to.nombre : to.direccion,
         km: round1(legs.tramosVuelta[i].km),
         min: Math.round(legs.tramosVuelta[i].min),
       })),
@@ -389,7 +443,20 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
   // El total es la suma de los tramos que se muestran (asi lo que se ve en pantalla siempre suma).
   circuito.km = round1(circuito.tramos.reduce((sum, t) => sum + t.km, 0));
   // Del servicio recibido, solo lo que le toca: desde el lugar del traspaso (donde ya estaba el chofer) hasta volver al lugar de espera.
-  if (viajeRecibido) {
+  if (viajeRecibido && points.cortes) {
+    // Cada servicio hace desde donde termino el anterior hasta su ultima parada; el ultimo, ademas, la vuelta.
+    circuito.partes = {};
+    let desde = 0;
+    points.cortes.forEach(({ codigo, hasta }, n) => {
+      const ultimo = n === points.cortes.length - 1;
+      const llega = circuito.tramos.findIndex((t, i) => i >= desde && t.hasta === hasta);
+      const corte = ultimo ? circuito.tramos.length : llega + 1;
+      if (!ultimo && llega === -1) return;
+      const tramos = circuito.tramos.slice(desde, corte);
+      circuito.partes[codigo] = { km: round1(tramos.reduce((sum, t) => sum + t.km, 0)), tramos, nota: "Parte de un viaje con paso de paquete." };
+      desde = corte;
+    });
+  } else if (viajeRecibido) {
     circuito.partes = {};
     for (const { codigo, lugar } of points.lugares) {
       const i = circuito.tramos.findIndex((t) => t.hasta === lugar);
@@ -540,12 +607,15 @@ export const getCircuitMapData = async (recordId, { recalcular = false, conPreci
   if (!circuito) return null;
   const record = await findRecordById(recordId);
   const members = await unitOf(record);
-  const points = await circuitPoints(members);
+  const points = members.length > 1 && esViajeConRecibido(members)
+    ? await viajeConRecibidoPoints(members)
+    : members.length === 1 && esPaseConDesde(members[0]) ? await pasePoints(members[0]) : await circuitPoints(members);
   if (!points) return null;
+  const final = points.fin ?? points.base;
   const sinPeaje = sinPeajeOf(members);
   const ida = [points.base, ...points.retiros, ...points.pasos, ...points.paradas];
   const last = points.paradas[points.paradas.length - 1];
-  const vuelta = [last, ...points.vueltas, points.base];
+  const vuelta = [last, ...(points.vueltas ?? []), final];
   const [idaRoute, backRoute] = await Promise.all([
     calculateRoute(ida, { evitarPeajes: sinPeaje.ida, porTramos: true }),
     calculateRoute(vuelta, { evitarPeajes: sinPeaje.vuelta, porTramos: true }),
@@ -577,8 +647,8 @@ export const getCircuitMapData = async (recordId, { recalcular = false, conPreci
       ...points.pasos.map((p) => ({ tipo: "PASO", nombre: p.direccion, lat: p.lat, lng: p.lng })),
       ...points.paradas.map((p) => ({ tipo: "PARADA", nombre: p.direccion ?? "Parada", lat: p.lat, lng: p.lng })),
       // La vuelta al retiro de un giro va como regreso (no como parada): la llegada se sigue midiendo en la ultima parada.
-      ...points.vueltas.map((p) => ({ tipo: "REGRESO", nombre: p.direccion, lat: p.lat, lng: p.lng })),
-      { tipo: "REGRESO", nombre: points.base.nombre ?? "Lugar de espera", lat: points.base.lat, lng: points.base.lng },
+      ...(points.vueltas ?? []).map((p) => ({ tipo: "REGRESO", nombre: p.direccion, lat: p.lat, lng: p.lng })),
+      { tipo: "REGRESO", nombre: final.nombre ?? "Lugar de espera", lat: final.lat, lng: final.lng },
     ],
     // Km de la ruta dibujada, ida y vuelta: lo que se sugiere al escribir los km del servicio.
     km: idaRoute && backRoute ? Math.round((idaRoute.distanciaKm + backRoute.distanciaKm) * 10) / 10 : null,

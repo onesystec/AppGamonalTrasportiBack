@@ -11,6 +11,7 @@ import { calculateRoute } from "./routing.service.js";
 import { getSeguimiento, RETRASO_AVISO_MIN } from "./seguimiento.service.js";
 import { getSignedUrlForKey } from "./storage.service.js";
 import { listVehicleLivePositionsForActor } from "./vehicle.service.js";
+import { aVistaCliente, comoServicioOriginal, MARCA_DE_PASE, SIN_PASADOS, SIN_TRAMOS_DE_PASE } from "./relevoCliente.service.js";
 import { getDisponibilidadForActor } from "./disponibilidad.service.js";
 import { esMedtronic } from "../utils/aortic.js";
 
@@ -71,7 +72,16 @@ const ESTADO_LABEL = {
 // Una sola lectura de todos los viajes en camino para todos los clientes que miran a la vez (el calculo de GPS es pesado).
 // Lectura compartida del seguimiento (misma cache para el portal del cliente y para las apps conectadas).
 export const allSeguimiento = () =>
-  cachedResponse("cliente-seguimiento", SEGUIMIENTO_TTL_MS, () => getSeguimiento({ cargo: "OWNER" }), { small: true });
+  cachedResponse(
+    "cliente-seguimiento",
+    SEGUIMIENTO_TTL_MS,
+    // Un paquete pasado entre choferes se ve como un solo servicio (el original), donde va quien lo lleva.
+    async () => {
+      const seguimiento = await getSeguimiento({ cargo: "OWNER" });
+      return { ...seguimiento, servicios: await comoServicioOriginal(seguimiento.servicios) };
+    },
+    { small: true }
+  );
 
 // Mapa "En Vivo": la posicion de los vehiculos visibles en el Mapa de la oficina Y marcados para este usuario, solo con lo que hace falta para
 // dibujarlos: targa, posicion, movimiento y hora. Sin chofer, servicio ni cliente: una furgoneta lleva paquetes de varios clientes. Una sola
@@ -173,7 +183,7 @@ export const getSeguimientoCliente = async (user) => {
   const now = Date.now();
   const programados = await prisma.record.findMany({
     where: {
-      AND: [clienteScopeWhere(user), { estado: "IN_SOSPESO", etaPendiente: false, eta: { gte: new Date(now - 3 * 60 * 60 * 1000), lte: new Date(now + DAY_MS) } }],
+      AND: [clienteScopeWhere(user), SIN_TRAMOS_DE_PASE, SIN_PASADOS, { estado: "IN_SOSPESO", etaPendiente: false, eta: { gte: new Date(now - 3 * 60 * 60 * 1000), lte: new Date(now + DAY_MS) } }],
     },
     select: {
       id: true,
@@ -209,8 +219,8 @@ export const listServiciosCliente = async (user, { month } = {}) => {
   const first = new Date(`${m}-01T00:00:00.000Z`);
   const from = new Date(first.getTime() - DAY_MS);
   const to = new Date(new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 1)).getTime() + DAY_MS);
-  const rows = await prisma.record.findMany({
-    where: { AND: [clienteScopeWhere(user), { fechaServicio: { gte: from, lt: to } }] },
+  const originales = await prisma.record.findMany({
+    where: { AND: [clienteScopeWhere(user), SIN_TRAMOS_DE_PASE, { fechaServicio: { gte: from, lt: to } }] },
     select: {
       id: true,
       codigo: true,
@@ -234,9 +244,16 @@ export const listServiciosCliente = async (user, { month } = {}) => {
       driver: { select: { nombre: true, apellido: true, correoElectronico: true } },
       stops: { orderBy: { orden: "asc" }, select: { direccion: true } },
       files: { where: { tipoArchivo: { in: FOTO_TIPOS } }, select: { id: true, tipoArchivo: true } },
+      ...MARCA_DE_PASE,
     },
     orderBy: { fechaServicio: "desc" },
     take: 1500,
+  });
+  const rows = await aVistaCliente(originales, {
+    llegadaGpsAt: true,
+    vehicle: { select: { targa: true } },
+    driver: { select: { nombre: true, apellido: true, correoElectronico: true } },
+    files: { where: { tipoArchivo: { in: FOTO_TIPOS } }, select: { id: true, tipoArchivo: true } },
   });
   const verFotos = user.clienteModulos.includes("FOTOS");
   const visibles = await targasVisiblesDe(user.clienteVehiculos);
@@ -305,14 +322,16 @@ export const getActividadCliente = async (user) => {
   const desde = new Date(Date.now() - ACTIVIDAD_DIAS * DAY_MS);
   const scope = clienteScopeWhere(user);
   const SELECT = { id: true, codigo: true, shipment: true, spedizzione: true, extrasPiazzaZona: true, client: { select: { nombre: true } } };
-  const [nuevos, entregados, cambiosRecientes] = await Promise.all([
-    prisma.record.findMany({ where: { AND: [scope, { createdAt: { gte: desde } }] }, select: { ...SELECT, createdAt: true }, orderBy: { createdAt: "desc" }, take: ACTIVIDAD_MAX }),
+  const [nuevos, cerrados, cambiosRecientes] = await Promise.all([
+    prisma.record.findMany({ where: { AND: [scope, SIN_TRAMOS_DE_PASE, { createdAt: { gte: desde } }] }, select: { ...SELECT, createdAt: true }, orderBy: { createdAt: "desc" }, take: ACTIVIDAD_MAX }),
     prisma.record.findMany({ where: { AND: [scope, { estado: "CONSEGNATO" }, { updatedAt: { gte: desde } }] }, select: { ...SELECT, updatedAt: true }, orderBy: { updatedAt: "desc" }, take: ACTIVIDAD_MAX }),
     prisma.cambioServicio.findMany({ where: { createdAt: { gte: desde }, recordId: { not: null } }, orderBy: { createdAt: "desc" }, take: 100 }),
   ]);
+  // Un paquete pasado cuenta como entregado cuando entrega el ultimo chofer, y con el codigo del servicio original.
+  const entregados = await comoServicioOriginal(cerrados);
   // Los cambios no tienen relacion con el servicio: se queda con los de servicios que estan en el alcance del cliente.
   const idsCambios = [...new Set(cambiosRecientes.map((c) => c.recordId))];
-  const deAlcance = idsCambios.length ? await prisma.record.findMany({ where: { AND: [scope, { id: { in: idsCambios } }] }, select: SELECT }) : [];
+  const deAlcance = idsCambios.length ? await prisma.record.findMany({ where: { AND: [scope, SIN_TRAMOS_DE_PASE, { id: { in: idsCambios } }] }, select: SELECT }) : [];
   const porId = new Map(deAlcance.map((r) => [r.id, r]));
   const visibles = await targasVisiblesDe(user.clienteVehiculos);
 
@@ -334,11 +353,13 @@ export const getActividadCliente = async (user) => {
 
 // Fotos de entrega y bolla de un servicio de la empresa (URL firmada, valida un rato).
 export const getFotosCliente = async (user, recordId) => {
-  const record = await prisma.record.findFirst({
+  const archivos = { where: { tipoArchivo: { in: FOTO_TIPOS } }, orderBy: { createdAt: "asc" }, select: { id: true, archivoKey: true, tipoArchivo: true } };
+  const encontrado = await prisma.record.findFirst({
     where: { AND: [{ id: recordId }, clienteScopeWhere(user)] },
-    select: { id: true, files: { where: { tipoArchivo: { in: FOTO_TIPOS } }, orderBy: { createdAt: "asc" }, select: { id: true, archivoKey: true, tipoArchivo: true } } },
+    select: { id: true, estado: true, files: archivos, ...MARCA_DE_PASE },
   });
-  if (!record) throw new AppError("Servizio non trovato", 404);
+  if (!encontrado) throw new AppError("Servizio non trovato", 404);
+  const [record] = await aVistaCliente([encontrado], { files: archivos });
   const fotos = await Promise.all(
     record.files.map(async (f) => ({
       id: f.id,

@@ -1,7 +1,7 @@
 import { assertRetiroConfirmado } from "../utils/retiro.js";
 import { cuentaComoHecho } from "../config/payRates.js";
 import { canManageFinance } from "../utils/financeAccess.js";
-import { findGroupMembers, markGroupDelivered, setGroupKm } from "../models/compactado.model.js";
+import { findGroupMembers, markGroupDelivered, OPEN_STATES, setGroupKm } from "../models/compactado.model.js";
 import { findRecordById, findRecordsByHorasEstado, updateRecordById } from "../models/record.model.js";
 import { AppError } from "../utils/AppError.js";
 import { wasWorked } from "../utils/workedRecords.js";
@@ -229,11 +229,18 @@ export const closeServiceForActor = async (actor, id, body) => {
   assertChoferConfirmado(actor, record);
   if (!wasWorked(record)) throw new AppError("Un servicio anulado o reprogramado no se termina", 409);
 
+  // Viaje cuyo principal ya estaba entregado y al que se sumo un paquete recibido de otro chofer: queda algo por entregar.
+  let quedanPorEntregar = false;
   if (record.compactadoId) {
     const members = await findGroupMembers(record.compactadoId);
     members.forEach((member) => assertChoferConfirmado(actor, member));
     const principal = members[0];
+    quedanPorEntregar = members.some((m) => m.id !== principal?.id && m.servicioOrigenId && OPEN_STATES.includes(m.estado));
     if (principal && principal.id !== record.id) {
+      // El viaje se termina en el principal; si ese ya se entrego, desde el paquete que falta se termina igual, sobre el principal.
+      if (record.servicioOrigenId && cuentaComoHecho(principal) && OPEN_STATES.includes(record.estado)) {
+        return closeServiceForActor(actor, principal.id, body);
+      }
       throw new AppError(`Este servicio va compactado en un viaje: se termina una sola vez, en ${principal.codigo}`, 409);
     }
   }
@@ -255,7 +262,7 @@ export const closeServiceForActor = async (actor, id, body) => {
       Object.assign(aprobacion, { horasEstado: "PENDIENTE", horasEnviadasAt: now, horasRevisadasAt: null, horasRevisadaPorId: null, horasNota: null });
     }
   }
-  const markDelivered = !cuentaComoHecho(record);
+  const markDelivered = !cuentaComoHecho(record) || quedanPorEntregar;
   if (markDelivered) assertRetiroConfirmado(actor, record.compactadoId ? await findGroupMembers(record.compactadoId) : [record], record.id);
   const updated = await updateRecordById(id, {
     ...(markDelivered ? { estado: "CONSEGNATO" } : {}),

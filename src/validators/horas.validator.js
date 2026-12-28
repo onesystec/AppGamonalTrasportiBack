@@ -3,7 +3,7 @@ import { romeLocalToDate } from "../utils/romeTime.js";
 
 // Mismo criterio que fechaRetiro en record.validator.js: el formulario manda la hora "de pared"
 // sin zona (AAAA-MM-DDTHH:mm) y se interpreta como hora de Roma.
-const romeDateTime = (label) =>
+export const romeDateTime = (label) =>
   z.preprocess(
     (value) => {
       if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {

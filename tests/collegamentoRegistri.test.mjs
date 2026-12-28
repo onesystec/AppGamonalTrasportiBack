@@ -148,7 +148,8 @@ test("sin ningun tipo marcado no sale ningun registro", async () => {
     ],
     () => registriCondivisi({ id: "c1", stato: "ATTIVO", ruolo: "CLIENTE", areasCondivise: [] })
   );
-  assert.deepEqual(consulta.where, { AND: [{ id: { in: [] } }] });
+  // Ademas del permiso, se excluyen los tramos de un paquete pasado entre choferes (se ven desde el servicio original).
+  assert.deepEqual(consulta.where, { AND: [{ id: { in: [] } }], traspasoDesde: null });
 });
 
 test("una conexion que no esta activa no puede pedir registros", async () => {

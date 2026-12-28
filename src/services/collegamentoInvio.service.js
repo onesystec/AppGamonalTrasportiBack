@@ -8,6 +8,7 @@ import { OPEN_STATES } from "../models/compactado.model.js";
 import { AppError } from "../utils/AppError.js";
 import { hostPrivato } from "../utils/codiceCollegamento.js";
 import { decryptSecret } from "../utils/secretBox.js";
+import { aVistaCliente, MARCA_DE_PASE, originalDe } from "./relevoCliente.service.js";
 
 // Llamadas SALIENTES de Gamonal a la otra app One Driver (App Piazza) y utilidades comunes (ver model Collegamento).
 // Sincroniza el estado y los adjuntos de servicios vinculados. Las notificaciones automáticas no bloquean la operación original.
@@ -123,7 +124,17 @@ export const stessiDati = (a, b) => Boolean(a && b) && a.estado === b.estado && 
 const INCLUDE_SYNC = {
   collegamento: true,
   empresa: { include: { collegamento: true } },
-  record: { select: { id: true, estado: true, aceptacionChofer: true, driver: { select: { nombre: true, apellido: true, correoElectronico: true } }, vehicle: { select: { targa: true } } } },
+  record: { select: { id: true, estado: true, aceptacionChofer: true, driver: { select: { nombre: true, apellido: true, correoElectronico: true } }, vehicle: { select: { targa: true } }, ...MARCA_DE_PASE } },
+};
+// Lo que se toma de quien lleva ahora un paquete pasado entre choferes.
+const DEL_ULTIMO_TRAMO = { aceptacionChofer: true, driver: INCLUDE_SYNC.record.select.driver, vehicle: INCLUDE_SYNC.record.select.vehicle };
+
+// Lo vinculado con la otra app es el servicio original: lo que pase en un tramo (entrega, foto) se avisa sobre el.
+const buscarVinculada = async (args, recordId) => {
+  const solicitud = await prisma.solicitudServicio.findFirst(args(recordId));
+  if (solicitud || !recordId) return solicitud;
+  const original = await originalDe(recordId).catch(() => recordId);
+  return original === recordId ? null : prisma.solicitudServicio.findFirst(args(original));
 };
 
 // Una solicitud desconectada solo puede usar una conexión aprobada con la misma ficha.
@@ -136,10 +147,13 @@ const collegamentoAttivo = (solicitud) => {
 };
 
 export const inviaAllegato = async ({ id, recordId, tipoArchivo }, buffer, contentType) => {
-  const solicitud = await prisma.solicitudServicio.findFirst({
-    where: { recordId, recordRemotoId: { not: null }, estado: "ACEPTADA" },
-    include: { collegamento: true, empresa: { include: { collegamento: true } } },
-  });
+  const solicitud = await buscarVinculada(
+    (idServicio) => ({
+      where: { recordId: idServicio, recordRemotoId: { not: null }, estado: "ACEPTADA" },
+      include: { collegamento: true, empresa: { include: { collegamento: true } } },
+    }),
+    recordId
+  );
   if (!solicitud) return false;
   const collegamento = collegamentoAttivo(solicitud);
   const percorso = `/servizi/${encodeURIComponent(solicitud.recordRemotoId)}/bolle/${encodeURIComponent(id)}?tipoArchivo=${encodeURIComponent(tipoArchivo)}`;
@@ -161,21 +175,25 @@ export const notificaAllegato = (file, buffer, contentType) => seguro("allegato"
 // automaticos usan sincronizzaSicuro.
 export const sincronizza = async ({ solicitudId, recordId }, { forzar = false, esperas } = {}) => {
   if (!solicitudId && !recordId) return { inviato: false };
-  const solicitud = await prisma.solicitudServicio.findFirst({
-    where: {
-      ...(solicitudId ? { id: solicitudId, recordId: { not: null } } : { recordId }),
-      recordRemotoId: { not: null },
-      estado: "ACEPTADA",
-    },
-    include: INCLUDE_SYNC,
-  });
+  const solicitud = await buscarVinculada(
+    (idServicio) => ({
+      where: {
+        ...(solicitudId ? { id: solicitudId, recordId: { not: null } } : { recordId: idServicio }),
+        recordRemotoId: { not: null },
+        estado: "ACEPTADA",
+      },
+      include: INCLUDE_SYNC,
+    }),
+    solicitudId ? null : recordId
+  );
   if (!solicitud?.record) {
     if (forzar) throw new AppError("La richiesta non ha un servizio collegato da reinviare", 409);
     return { inviato: false };
   }
 
   const collegamento = collegamentoAttivo(solicitud);
-  const dati = datiAggiornamento(solicitud.record, await targasVisiblesDe(collegamento.vehiculosCondivisos));
+  const [record] = await aVistaCliente([solicitud.record], DEL_ULTIMO_TRAMO);
+  const dati = datiAggiornamento(record, await targasVisiblesDe(collegamento.vehiculosCondivisos));
   if (!forzar && solicitud.collegamentoId && stessiDati(dati, solicitud.ultimoEnviado)) return { inviato: false };
   try {
     await inviaAggiornamento(collegamento, { recordId: solicitud.recordRemotoId, tipo: "AGGIORNAMENTO", ...dati }, esperas ? { esperas } : undefined);
