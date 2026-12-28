@@ -63,6 +63,15 @@ export const originalDe = async (id) => {
   }
 };
 
+// Se borran los avisos de llegada y entrega ya mandados de un servicio que vuelve a estar en camino, para que salgan de nuevo.
+export const reabrirAvisos = async (id) => {
+  try {
+    await prisma.avisoCliente.deleteMany({ where: { recordId: await originalDe(id), tipo: { in: ["LLEGADA", "ENTREGA"] } } });
+  } catch (err) {
+    console.error("[pase] no se pudieron reabrir los avisos:", err.message);
+  }
+};
+
 // Filas de cualquier tramo (seguimiento en vivo, avisos): se quitan las que ya pasaron el paquete y cada tramo se presenta con el id y el
 // codigo del original.
 export const comoServicioOriginal = async (rows) => {

@@ -12,6 +12,7 @@ import { geocodeAddress } from "./geocoding.service.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
 import { sincronizzaSicuro } from "./collegamentoInvio.service.js";
 import { requiereConfirmacionChofer } from "./record.service.js";
+import { reabrirAvisos } from "./relevoCliente.service.js";
 import { ensureCircuitSafe } from "./rutaEstimada.service.js";
 import { nextContinuationCode } from "./traspaso.service.js";
 import { anotarVehiculo, EVENTOS_VEHICULO, vehiculoActualDe } from "./vehiculoHistorial.service.js";
@@ -26,6 +27,11 @@ const DIA_MS = 24 * 60 * 60 * 1000;
 const nombreDe = (p) => (p ? `${p.nombre} ${p.apellido}`.trim() : "otro chofer");
 const chofer = (id) => prisma.user.findUnique({ where: { id }, select: { id: true, nombre: true, apellido: true, estado: true, cargo: true, vehiculoAsignadoId: true } });
 // "pase" abre los pendientes del chofer; a la oficina se le manda "cambio-servicio", que abre el servicio.
+// Un servicio ya terminado todavia se puede pasar unos dias: quien toco "Terminar servicio" sin haber entregado ni pasado el paquete.
+export const DIAS_PARA_PASAR_TERMINADO = 3;
+const terminadoHacePoco = (record) => record.estado === "CONSEGNATO" && Date.now() - new Date(record.fechaServicio).getTime() < DIAS_PARA_PASAR_TERMINADO * DIA_MS;
+// Abierto y sin horas cargadas, o terminado hace poco (ahi las horas y la espera de quien lo paso quedan como estan).
+const sigueTeniendolo = (record) => (ABIERTOS.includes(record.estado) && !record.horasEstado) || terminadoHacePoco(record);
 const avisar = (ids, title, body, recordId, type = "pase") => sendPushToUserIds(ids, { title, body, data: { type, recordId } }).catch(() => {});
 
 const estadoDe = (pase, ahora = new Date()) =>
@@ -35,7 +41,7 @@ const estadoDe = (pase, ahora = new Date()) =>
 const assertSePuedePasar = (record, deId) => {
   if (!record) throw new AppError("Ese servicio ya no existe", 404);
   if (record.driverId !== deId) throw new AppError("Ese paquete ya no lo tiene ese chofer", 409);
-  if (!ABIERTOS.includes(record.estado) || record.horasEstado) throw new AppError("Ese servicio ya está cerrado", 409);
+  if (!sigueTeniendolo(record)) throw new AppError("Ese servicio ya está cerrado", 409);
   if (record.continuaciones?.length) throw new AppError("Ese paquete ya se pasó a otro chofer", 409);
   if (requiereConfirmacionChofer(record)) throw new AppError("Primero hay que aceptar el servicio", 409);
   // Para pasarlo hay que tenerlo: el retiro va primero.
@@ -113,12 +119,12 @@ export const cancelarPase = async (actor, id) => {
 export const pasesParaMi = async (actor) => {
   const pases = await prisma.pasePaquete.findMany({
     where: { paraId: actor.id, confirmadoAt: null, canceladoAt: null, expiraAt: { gt: new Date() } },
-    include: { record: { select: { codigo: true, destinazione: true, estado: true, driverId: true } } },
+    include: { record: { select: { codigo: true, destinazione: true, estado: true, driverId: true, horasEstado: true, fechaServicio: true } } },
     orderBy: { createdAt: "desc" },
   });
   return Promise.all(
     pases
-      .filter((p) => p.record.driverId === p.deId && ABIERTOS.includes(p.record.estado))
+      .filter((p) => p.record.driverId === p.deId && sigueTeniendolo(p.record))
       .map(async (p) => ({ id: p.id, codigo: p.record.codigo, destinazione: p.record.destinazione, lugar: p.lugar, de: nombreDe(await chofer(p.deId)), createdAt: p.createdAt }))
   );
 };
@@ -257,6 +263,8 @@ export const recibirPase = async (actor, { id, codigo, desde, desdeRecordId, des
     await ensureCircuitSafe(record.id, { force: true });
     await ensureCircuitSafe(nuevo.id, { force: true });
   })();
+  // Si ya se habia dado por entregado, al cliente se le vuelve a avisar cuando entregue quien lo lleva ahora.
+  if (record.estado === "CONSEGNATO") await reabrirAvisos(record.id);
   // App conectada: ya se ven la targa y el chofer de quien lo lleva ahora.
   void sincronizzaSicuro({ recordId: record.id });
   const de = await chofer(pase.deId);

@@ -45,7 +45,8 @@ const notifyRelevo = (record, driverId, fromName, lugar) =>
 // stops y continuaciones). relevoDriverId null/undefined = nadie (quita el relevo). "assignedDriverId" es el chofer asignado
 // que va a quedar al guardar: si en el mismo guardado se cambia el chofer, el relevo se compara con el nuevo, no con el anterior.
 export const syncRelevoForRecord = async (record, relevoDriverId, assignedDriverId = record.driverId, lugar = undefined) => {
-  if (record.servicioOrigenId) {
+  // En una cadena de pases con "desde donde" se puede seguir pasando; los traspasos anteriores no.
+  if (record.servicioOrigenId && !record.traspasoDesde) {
     throw new AppError("Un servicio recibido de otro chofer no puede traspasarse de nuevo desde aca", 400);
   }
   const existing = record.continuaciones?.[0] ?? null;

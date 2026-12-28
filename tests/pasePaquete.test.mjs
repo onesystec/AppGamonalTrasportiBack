@@ -263,3 +263,20 @@ test("el cliente ve un solo servicio, en consegna hasta que entrega el ultimo", 
     prisma.record.findMany = buscar;
   }
 });
+
+test("un servicio terminado hace poco se puede pasar; uno viejo no", async () => {
+  records.clear();
+  pases.clear();
+  const reabiertos = [];
+  prisma.avisoCliente.deleteMany = async ({ where }) => reabiertos.push(where.recordId);
+  records.set("t1", { ...servicio("t1", "a", "Bergamo Via Roma"), estado: "CONSEGNATO", horasEstado: "PENDIENTE", fechaServicio: new Date() });
+  const pase = await crearPase(A, { recordId: "t1", lugar: "Agrate Brianza" });
+  const deB = await recibirPase(B, { codigo: pase.codigo, desde: "SALIDA" });
+  assert.equal(records.get(deB.recordId).estado, "IN_CONSEGNA");
+  // Lo de A queda como estaba y al cliente se le volvera a avisar la entrega.
+  assert.equal(records.get("t1").estado, "CONSEGNATO");
+  assert.deepEqual(reabiertos, ["t1"]);
+
+  records.set("t2", { ...servicio("t2", "a", "Monza"), estado: "CONSEGNATO", fechaServicio: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000) });
+  await assert.rejects(() => crearPase(A, { recordId: "t2", lugar: "Agrate Brianza" }), { statusCode: 409 });
+});

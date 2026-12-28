@@ -59,6 +59,7 @@ import { buildLocalDateRange } from "../utils/dateRange.js";
 import { romeDay, romeLocalToDate } from "../utils/romeTime.js";
 import { deleteSolicitudesOfRecord } from "./solicitud.service.js";
 import { sincronizzaAperti, sincronizzaSicuro } from "./collegamentoInvio.service.js";
+import { reabrirAvisos } from "./relevoCliente.service.js";
 import { codigoDesdeShipment } from "./codigoDhl.service.js";
 import { registrarCambiosOficina } from "./cambiosCliente.service.js";
 import { codigoExtraDeTexto } from "./servicioTexto.service.js";
@@ -298,6 +299,7 @@ const toOrigen = (record) =>
         codigo: record.servicioOrigen.codigo,
         chofer: record.servicioOrigen.driver,
         lugar: record.traspasoLugar ?? null,
+        desde: record.traspasoDesde ?? null,
         finJornada: record.servicioOrigen.horaFinReal ?? null,
       }
     : null;
@@ -1341,6 +1343,12 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
 
   // Marcar o desmarcar "pasa por Brennero" / "pasa por Frejus": el circuito (ida y vuelta de los mapas) se calcula de nuevo en segundo plano.
   if (updated.pasaPorBrennero !== record.pasaPorBrennero || updated.pasaPorFrejus !== record.pasaPorFrejus) void ensureCircuitSafe(id);
+
+  // Traspaso cargado por la oficina: la app conectada ve quien lo lleva ahora, y si ya estaba entregado se le vuelve a avisar al cliente.
+  if (traspasoTocado) {
+    if (data.choferRelevoId && record.estado === "CONSEGNATO" && !record.continuaciones?.length) await reabrirAvisos(id);
+    void sincronizzaSicuro({ recordId: id });
+  }
 
   // Traspaso entre choferes: cada uno tiene su propio circuito (su base -> traspaso -> su base); se recalculan los dos.
   if (traspasoTocado || (updated.driverId !== record.driverId && (record.continuaciones?.length || record.servicioOrigenId))) {
