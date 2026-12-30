@@ -196,7 +196,8 @@ router.post("/:id/cierre-solicitud/rechazar", authorize("OWNER", "ADMIN"), valid
 router.post("/:id/retiro", authorize("CHOFER"), validate(idParamSchema, "params"), upload.single("archivo"), confirmarRetiro);
 router.post("/:id/files/:fileId/reinvia-bolla", validate(bollaReenvioParamSchema, "params"), reinviaBolla);
 router.get("/:id/files", validate(idParamSchema, "params"), listFiles);
-// Nombre y firma de quien recibe el paquete (servicios DHL que llegaron por una app conectada).
+// Nombre de quien firma la bolla (servicios DHL que llegaron por una app conectada). Ya no se guarda la firma: el multer queda solo para las
+// paginas abiertas antes del cambio, que todavia la mandan (se descarta).
 router.get("/:id/ricezione", authorize("CHOFER"), validate(idParamSchema, "params"), getRicezione);
 router.post("/:id/ricezione", authorize("CHOFER"), validate(idParamSchema, "params"), uploadFirma.single("firma"), validate(ricezioneSchema), saveRicezione);
 

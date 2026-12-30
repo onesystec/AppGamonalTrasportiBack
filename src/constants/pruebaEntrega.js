@@ -1,4 +1,4 @@
-// Servicios de una app conectada para los que se pide nombre y firma de quien recibe (DHL los exige). Para ampliarlo, anadir el tipo aqui.
+// Servicios de una app conectada para los que se pide el nombre de quien firma la bolla (DHL lo exige). Para ampliarlo, anadir el tipo aqui.
 export const SERVICIOS_CON_FIRMA = ["DHL"];
 
 export const MOTIVOS_SIN_FIRMA = ["CONCIERGE", "ABSENT", "REFUSED", "OTHER"];

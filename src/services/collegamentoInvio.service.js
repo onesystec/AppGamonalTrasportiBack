@@ -10,7 +10,6 @@ import { AppError } from "../utils/AppError.js";
 import { hostPrivato } from "../utils/codiceCollegamento.js";
 import { decryptSecret } from "../utils/secretBox.js";
 import { aVistaCliente, MARCA_DE_PASE, originalDe } from "./relevoCliente.service.js";
-import { getObjectBuffer } from "./storage.service.js";
 
 // Llamadas SALIENTES de Gamonal a la otra app One Driver (App Piazza) y utilidades comunes (ver model Collegamento).
 // Sincroniza el estado y los adjuntos de servicios vinculados. Las notificaciones automáticas no bloquean la operación original.
@@ -64,8 +63,6 @@ export const chiamaRemoto = async (baseUrl, percorso, { token, body, contentType
   if (!res.ok) {
     const e = new AppError(json?.message ? `L'altra app: ${json.message}` : `L'altra app ha risposto ${res.status}`, 502);
     e.riprova = res.status >= 500 || res.status === 429;
-    // La otra app contesto que no la acepta: reintentar no sirve.
-    e.definitivo = res.status >= 400 && !e.riprova;
     throw e;
   }
   return json?.data ?? {};
@@ -177,28 +174,6 @@ export const inviaAllegato = async ({ id, recordId, tipoArchivo }, buffer, conte
 
 export const notificaAllegato = (file, buffer, contentType) => seguro("allegato", inviaAllegato(file, buffer, contentType));
 
-// La firma de quien recibio va ANTES del aviso "CONSEGNATO" (despues, el cliente final ya lo habria recibido sin ella). Si la otra app no responde
-// se lanza el error y no se manda el estado: se reintenta todo mas tarde. Si la rechaza para siempre, el estado se manda igual.
-const inviaFirma = async (collegamento, recordRemotoId, prueba, esperas) => {
-  if (!prueba.firmaKey) return;
-  let buffer;
-  try {
-    buffer = await getObjectBuffer(prueba.firmaKey);
-  } catch (err) {
-    if (err?.name !== "NoSuchKey") throw err;
-    console.error(`[collegamenti] firma ${prueba.id}: el archivo ya no existe`);
-    return;
-  }
-  const percorso = `/servizi/${encodeURIComponent(recordRemotoId)}/bolle/${prueba.id}?tipoArchivo=FIRMA`;
-  try {
-    esigeApplicato(await chiamaConRiprova(collegamento, percorso, buffer, { contentType: "image/webp", ...(esperas ? { esperas } : {}) }));
-  } catch (err) {
-    if (!err.definitivo) throw err;
-    // Sin datos personales: solo el identificador del envio y la respuesta de la otra app.
-    console.error(`[collegamenti] firma ${prueba.id} rechazada:`, err.message);
-  }
-};
-
 // Avisa a la otra app el estado, chofer y targa actuales de un servicio que vino por una conexion. Solo manda si algo cambio desde el ultimo aviso
 // (se puede llamar las veces que haga falta). forzar = true manda de nuevo igual ("Reinvia"). Lanza el error (para el boton); los disparos
 // automaticos usan sincronizzaSicuro.
@@ -223,12 +198,11 @@ export const sincronizza = async ({ solicitudId, recordId }, { forzar = false, e
   const collegamento = collegamentoAttivo(solicitud);
   const [record] = await aVistaCliente([solicitud.record], DEL_ULTIMO_TRAMO);
   const dati = { ...datiAggiornamento(record, await targasVisiblesDe(collegamento.vehiculosCondivisos)), ...datoAplicativo(solicitud, record) };
-  // Nombre y firma de quien recibio: van con el aviso de entrega (y se vuelven a mandar con "Reinvia").
+  // Nombre de quien firmo la bolla: va con el aviso de entrega (y se vuelve a mandar con "Reinvia").
   const prueba = dati.estado === "CONSEGNATO" ? await prisma.pruebaEntrega.findUnique({ where: { recordId: solicitud.record.id } }) : null;
   const mandarPrueba = Boolean(prueba && (forzar || !prueba.enviadaAt));
   if (!forzar && !mandarPrueba && solicitud.collegamentoId && stessiDati(dati, solicitud.ultimoEnviado)) return { inviato: false };
   try {
-    if (mandarPrueba) await inviaFirma(collegamento, solicitud.recordRemotoId, prueba, esperas);
     const ricezione = mandarPrueba ? { ricevutoDa: prueba.recibidoPor, motivoSenzaFirma: prueba.motivo } : {};
     await inviaAggiornamento(collegamento, { recordId: solicitud.recordRemotoId, tipo: "AGGIORNAMENTO", ...dati, ...ricezione }, esperas ? { esperas } : undefined);
     if (mandarPrueba) await prisma.pruebaEntrega.update({ where: { id: prueba.id }, data: { enviadaAt: new Date() } });

@@ -19,7 +19,7 @@ export const upload = multer({
   fileFilter,
 });
 
-// Firma dibujada en la pantalla: una imagen chica.
+// Formulario de recepcion en multipart (con imagen chica opcional).
 export const uploadFirma = multer({
   storage: safeMemoryStorage(),
   limits: { fileSize: 1024 * 1024, files: 1, fields: 4 },

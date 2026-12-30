@@ -195,7 +195,7 @@ export const startMemorandumReminders = () => {
   setInterval(() => void processMemorandumReminders().catch((err) => console.error("[memorandum] fallo el recordatorio:", err.message)), 10 * 60 * 1000).unref();
 };
 
-// Nombre y firma de quien recibio que la app conectada todavia no tiene: se reintentan cada 5 minutos.
+// Nombres de quien recibio que la app conectada todavia no tiene: se reintentan cada 5 minutos.
 export const startProveDiConsegna = () => {
   if (env.NODE_ENV !== "production") return;
   setInterval(() => void riprovaProveDiConsegna().catch((err) => console.error("[collegamenti] prove di consegna:", err.message)), 5 * 60 * 1000).unref();

@@ -882,9 +882,9 @@ model RecordFile {
   @@map("record_files")
 }
 
-// Prueba de entrega que pide DHL: nombre de quien recibe el paquete y su firma, o el motivo por el que nadie firmo. Va aparte de RecordFile para que la
-// firma no aparezca entre las fotos del servicio ni en el portal del cliente. "id" es tambien el fileId con el que se manda la firma a la otra app
-// (reintentar no la duplica) y "enviadaAt" queda cuando la otra app ya la tiene.
+// Prueba de entrega que pide DHL: nombre de quien firma la bolla, o el motivo por el que nadie firmo. "firmaKey" solo existe en las entregas
+// anteriores a que se dejara de pedir la firma en pantalla (se conserva para borrar el archivo junto con el servicio). "enviadaAt" queda cuando la
+// otra app ya tiene el dato.
 model PruebaEntrega {
   id          String    @id @default(uuid())
   recordId    String    @unique
@@ -1651,7 +1651,7 @@ model SolicitudServicio {
   collegamentoId String?
   collegamento   Collegamento? @relation(fields: [collegamentoId], references: [id], onDelete: SetNull)
   recordRemotoId String?
-  // Tipo de servicio tal como lo manda la app de origen ("DHL", "AB_SERVICE"...): decide si al entregar se pide nombre y firma (ver PruebaEntrega).
+  // Tipo de servicio tal como lo manda la app de origen ("DHL", "AB_SERVICE"...): decide si al entregar se pide el nombre (ver PruebaEntrega).
   servicioRemoto String?
   // Ultimo estado / chofer / targa que se aviso a la app de origen ({ estado, autista, targa }): solo se vuelve a avisar si cambia.
   ultimoEnviado  Json?
