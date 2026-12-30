@@ -13,7 +13,7 @@ Object.assign(process.env, {
 const { prisma } = await import("../src/config/prisma.js");
 const { updateRecordForActor, confirmarRetiroForActor } = await import("../src/services/record.service.js");
 const { closeServiceForActor } = await import("../src/services/horas.service.js");
-const { faltaRetiro } = await import("../src/utils/retiro.js");
+const { exigeBollaEntrega, faltaRetiro } = await import("../src/utils/retiro.js");
 const { registrarEntrega } = await import("../src/services/vehiculoHistorial.service.js");
 
 const vehiculos = [
@@ -166,5 +166,35 @@ describe("sin retiro confirmado no se termina", () => {
     assert.equal(faltaRetiro(enCurso()), true);
     assert.equal(faltaRetiro(enCurso({ fechaServicio: new Date("2026-12-16T10:00:00Z") })), false);
     assert.equal(faltaRetiro(enCurso({ servicioOrigenId: "r0" })), false);
+  });
+});
+
+describe("sin foto de la bolla de entrega no se termina", () => {
+  const enCurso = (extra = {}) =>
+    servicio({ aceptacionChofer: "CONFIRMADA", vehicleId: "v-a", estado: "IN_CONSEGNA", retiroConfirmadoAt: new Date(), fechaServicio: new Date("2026-12-30T08:00:00Z"), ...extra });
+  const entregar = () => updateRecordForActor(chofer, "r1", { estado: "CONSEGNATO" });
+  const fotos = (n) => {
+    prisma.recordFile.count = async () => n;
+  };
+
+  test("ni cambiando el estado ni cerrando el servicio", async () => {
+    fotos(0);
+    db.records = [enCurso()];
+    await assert.rejects(entregar, /foto de la bolla de entrega/);
+    await assert.rejects(() => closeServiceForActor(chofer, "r1", { esperaMin: 0 }), /foto de la bolla de entrega/);
+    assert.equal(db.records[0].estado, "IN_CONSEGNA");
+  });
+
+  test("con la foto subida se entrega", async () => {
+    fotos(1);
+    db.records = [enCurso()];
+    await closeServiceForActor(chofer, "r1", { esperaMin: 0 });
+    assert.equal(db.records[0].estado, "CONSEGNATO");
+  });
+
+  test("se le pide a quien maneja el servicio, desde el dia en que empieza la regla", () => {
+    assert.equal(exigeBollaEntrega(chofer, enCurso()), true);
+    assert.equal(exigeBollaEntrega({ id: "jefe", cargo: "OWNER" }, enCurso()), false);
+    assert.equal(exigeBollaEntrega(chofer, enCurso({ fechaServicio: new Date("2026-12-29T10:00:00Z") })), false);
   });
 });

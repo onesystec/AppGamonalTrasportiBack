@@ -10,12 +10,14 @@ import {
   findRecordFilesByRecordId,
 } from "../models/recordFile.model.js";
 import { env } from "../config/env.js";
+import { cuentaComoHecho } from "../config/payRates.js";
 import { prisma } from "../config/prisma.js";
 import { deleteObject, getObjectBuffer, getSignedUrlForKey, uploadObject } from "./storage.service.js";
 import { inviaAllegato, notificaAllegato } from "./collegamentoInvio.service.js";
 import { compressImage } from "../utils/imageProcessor.js";
 import { canAccessRecordArea } from "../utils/areaAccess.js";
 import { AppError } from "../utils/AppError.js";
+import { exigeBollaEntrega } from "../utils/retiro.js";
 
 const isPrivileged = (actor) => actor.cargo === "OWNER" || actor.cargo === "ADMIN";
 
@@ -76,6 +78,15 @@ export const createFileForRecord = async (actor, recordId, tipoArchivo, file) =>
   const recordFile = await createRecordFileModel({ recordId, tipoArchivo, archivoKey });
   void notificaAllegato(recordFile, buffer, mimeType);
   return toResponse(recordFile);
+};
+
+// Antes de dar por entregado. Cuenta lo que falta por entregar: en un viaje compacto vale la foto de cualquiera de esos servicios (se
+// sube una para todo el viaje), pero la de una entrega anterior no sirve para un paquete recibido despues.
+export const assertBollaEntrega = async (actor, todos) => {
+  const records = todos.filter((r) => !cuentaComoHecho(r));
+  if (!records.some((r) => exigeBollaEntrega(actor, r))) return;
+  const fotos = await prisma.recordFile.count({ where: { recordId: { in: records.map((r) => r.id) }, tipoArchivo: "FOTO_ENTREGA" } });
+  if (fotos === 0) throw new AppError("Sube primero la foto de la bolla de entrega para terminar el servicio", 409);
 };
 
 export const reinviaFotoBollaGuardada = async (actor, recordId, fileId) => {

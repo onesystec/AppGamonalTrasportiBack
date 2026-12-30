@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
 import { esAortic } from "../utils/aortic.js";
-import { faltaRetiro, salidaAlConfirmar } from "../utils/retiro.js";
+import { exigeBollaEntrega, faltaRetiro, salidaAlConfirmar } from "../utils/retiro.js";
 import {
   createRecord as createRecordModel,
   deleteRecordById,
@@ -21,7 +21,7 @@ import {
   updateRecordById,
 } from "../models/record.model.js";
 import { findUserById, findUserLocationById } from "../models/user.model.js";
-import { createFileForRecord, purgeFilesForRecord } from "./recordFile.service.js";
+import { assertBollaEntrega, createFileForRecord, purgeFilesForRecord } from "./recordFile.service.js";
 import { rematchAssignmentsForVehicle } from "./assignmentRematch.service.js";
 import { getSinAsignar, getSinCliente } from "./sinAsignar.service.js";
 import { declararVehiculo } from "./cronologiaVehicular.service.js";
@@ -674,7 +674,11 @@ const toRrhhResponse = (record) => {
   return { ...base, mancatos: base.mancatos?.map(({ costo: _costo, ...m }) => m) };
 };
 
-export const toResponse = (record, actor) => (isPrivileged(actor) ? toFullResponse(record) : isRrhhViewer(actor) ? toRrhhResponse(record) : toChoferResponse(record));
+export const toResponse = (record, actor) => ({
+  ...(isPrivileged(actor) ? toFullResponse(record) : isRrhhViewer(actor) ? toRrhhResponse(record) : toChoferResponse(record)),
+  // La app lo usa para no dejar terminar sin la foto (depende de quien mira: solo se le pide a quien maneja el servicio).
+  bollaEntregaObligatoria: exigeBollaEntrega(actor, record),
+});
 
 // El codigo es unico: si otro servicio ya lo tiene, el siguiente lleva -B, -C... null si no queda ninguno.
 export const codigoLibre = async (base) => {
@@ -1160,6 +1164,7 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
   if (actor.cargo === "CHOFER" && data.estado !== record.estado && ["CONSEGNATO", "RITIRATO"].includes(data.estado) && faltaRetiro(record)) {
     throw new AppError("Confirma primero el retiro con la foto de la bolla", 409);
   }
+  if (actor.cargo === "CHOFER" && data.estado === "CONSEGNATO" && record.estado !== "CONSEGNATO") await assertBollaEntrega(actor, [record]);
 
   let payload = data;
 

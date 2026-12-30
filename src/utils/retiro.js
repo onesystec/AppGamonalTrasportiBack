@@ -29,3 +29,10 @@ export const salidaAlConfirmar = (record, ahora) => {
   const faltan = new Date(record.eta).getTime() - ahora.getTime();
   return faltan >= 0 && faltan <= VENTANA_RETIRO_MS ? { fechaRetiro: ahora, fechaServicio: ahora } : {};
 };
+
+// Para terminar el servicio tambien hace falta la foto de la bolla de entrega. Solo se le exige a quien lo maneja (la oficina que
+// cierra por otro no la tiene) y, como el retiro, no a los servicios de dias anteriores a que empezara a pedirse.
+export const BOLLA_ENTREGA_OBLIGATORIA_DESDE = "2026-12-30";
+
+export const exigeBollaEntrega = (actor, record) =>
+  Boolean(actor?.id) && record.driverId === actor.id && romeDay(record.fechaServicio) >= BOLLA_ENTREGA_OBLIGATORIA_DESDE;

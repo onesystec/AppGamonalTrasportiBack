@@ -11,6 +11,7 @@ import { viajesAplican } from "../config/viajes.js";
 import { tariffForMonth } from "../config/payRates.js";
 import { planesDelViaje, repartirKm, repartoMeta } from "../utils/kmReparto.js";
 import { computePayIfApproved, computeServicePay } from "./finanzas.service.js";
+import { assertBollaEntrega } from "./recordFile.service.js";
 import { ensureKmhPago } from "./velocidadPago.service.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
 import { registrarEntrega } from "./vehiculoHistorial.service.js";
@@ -156,7 +157,10 @@ export const submitHoursForActor = async (actor, id, body) => {
   }
 
   const markDelivered = body.entregado === true && !cuentaComoHecho(record);
-  if (markDelivered) assertRetiroConfirmado(actor, tripMembers?.length ? tripMembers : [record], record.id);
+  if (markDelivered) {
+    assertRetiroConfirmado(actor, tripMembers?.length ? tripMembers : [record], record.id);
+    await assertBollaEntrega(actor, tripMembers?.length ? tripMembers : [record]);
+  }
   const now = new Date();
   const data = {
     ...(markDelivered ? { estado: "CONSEGNATO" } : {}),
@@ -263,7 +267,11 @@ export const closeServiceForActor = async (actor, id, body) => {
     }
   }
   const markDelivered = !cuentaComoHecho(record) || quedanPorEntregar;
-  if (markDelivered) assertRetiroConfirmado(actor, record.compactadoId ? await findGroupMembers(record.compactadoId) : [record], record.id);
+  if (markDelivered) {
+    const porEntregar = record.compactadoId ? await findGroupMembers(record.compactadoId) : [record];
+    assertRetiroConfirmado(actor, porEntregar, record.id);
+    await assertBollaEntrega(actor, porEntregar);
+  }
   const updated = await updateRecordById(id, {
     ...(markDelivered ? { estado: "CONSEGNATO" } : {}),
     tiempoEspera: body.esperaMin / 60,

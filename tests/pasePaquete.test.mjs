@@ -89,6 +89,8 @@ prisma.recordVehiculoHistorial.create = async () => ({});
 prisma.pushToken.findMany = async () => [];
 prisma.solicitudServicio.findFirst = async () => null;
 prisma.velocidadPagoChofer.findMany = async () => [];
+// El que recibio ya subio la foto de la bolla de entrega.
+prisma.recordFile.count = async () => 1;
 
 const hoy = new Date();
 const servicio = (id, driverId, parada, extra = {}) => ({
