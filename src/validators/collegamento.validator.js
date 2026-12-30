@@ -44,6 +44,8 @@ export const servizioRemotoSchema = z
     colli: z.number().int().nonnegative().max(100000).nullish(),
     mittente: opz(200),
     note: opz(4000),
+    // Tipo de servicio como lo nombra la otra app ("DHL", "AB_SERVICE"...). Con "DHL" se pide nombre y firma al entregar.
+    servicio: opz(100),
   })
   .refine((s) => s.eta || s.fechaServicio, { message: "Manca la data del servizio" });
 // POST /vivo no lleva datos: el cuerpo es {} (lo que sobre se descarta).

@@ -254,6 +254,7 @@ export const datiSolicitud = (s, riga) => {
     // "Km pianificati" de la otra app: va a la columna km de la solicitud, de donde "Completar y aceptar" lo precarga (editable) en los km del servicio.
     km: s.km ?? null,
     descripcion: descripcion || null,
+    ...(s.servicio ? { servicioRemoto: s.servicio } : {}),
   };
 };
 
@@ -421,7 +422,7 @@ export const riceviServizio = async (riga, s) => {
         }
       }
       // Ya esta en el registro: el servicio de Gamonal NO se toca; se anota que cambio y se avisa a la oficina.
-      await prisma.solicitudServicio.update({ where: { id: esistente.id }, data: { datosRemotos } });
+      await prisma.solicitudServicio.update({ where: { id: esistente.id }, data: { datosRemotos, ...(s.servicio ? { servicioRemoto: s.servicio } : {}) } });
       await registraCambi({ riga, solicitud: esistente, record: esistente.record, cambi, tituloPush: "Servicio modificado por la app conectada" });
     } else if (esistente.estado === "RECHAZADA" && esistente.motivoRechazo?.startsWith("Annullata")) {
       // Quitado y luego reasignado a Gamonal: vuelve a "pendiente".

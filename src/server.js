@@ -11,7 +11,7 @@ import { corregirEtaGiros, rellenarParadasGiro } from "./services/giro.service.j
 import { startHubSync } from "./services/hubSync.service.js";
 import { startPeajesAutomaticos } from "./services/peajesBackfill.service.js";
 import { logMemoryNow, startMemoryMonitor } from "./utils/memoryMonitor.js";
-import { startAreaCAvisos, startAutoEnCamino, startFaltantesReminder, startInformeDiario, startInformeSemanal, startKmGpsSync, startMemorandumReminders, startRetentionScheduler, startSeguimientoMonitor } from "./services/retentionScheduler.js";
+import { startAreaCAvisos, startAutoEnCamino, startFaltantesReminder, startInformeDiario, startInformeSemanal, startKmGpsSync, startMemorandumReminders, startProveDiConsegna, startRetentionScheduler, startSeguimientoMonitor } from "./services/retentionScheduler.js";
 
 // Velocidades de pago por chofer en memoria desde el arranque (si falla, se vuelve a intentar en cada consulta de pagos).
 void ensureKmhPago();
@@ -24,6 +24,7 @@ if (env.NODE_ENV === "production") startMemoryMonitor();
 startRetentionScheduler();
 startFaltantesReminder();
 startSeguimientoMonitor();
+startProveDiConsegna();
 startAutoEnCamino();
 startKmGpsSync();
 startAreaCAvisos();

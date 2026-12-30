@@ -18,3 +18,10 @@ export const upload = multer({
   limits: { fileSize: MAX_FILE_SIZE_BYTES },
   fileFilter,
 });
+
+// Firma dibujada en la pantalla: una imagen chica.
+export const uploadFirma = multer({
+  storage: safeMemoryStorage(),
+  limits: { fileSize: 1024 * 1024, files: 1, fields: 4 },
+  fileFilter: (req, file, cb) => cb(null, ["image/png", "image/webp", "image/jpeg"].includes(file.mimetype)),
+});

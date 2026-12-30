@@ -1,3 +1,4 @@
+import { riprovaProveDiConsegna } from "./collegamentoInvio.service.js";
 import { env } from "../config/env.js";
 import { deleteParadasOlderThan } from "../models/parada.model.js";
 import { cleanupExpiredRecordFiles } from "./recordFile.service.js";
@@ -193,3 +194,10 @@ export const startMemorandumReminders = () => {
   void loadPendingMemorandums().catch((err) => console.error("[memorandum] no se pudieron cargar los pendientes:", err.message));
   setInterval(() => void processMemorandumReminders().catch((err) => console.error("[memorandum] fallo el recordatorio:", err.message)), 10 * 60 * 1000).unref();
 };
+
+// Nombre y firma de quien recibio que la app conectada todavia no tiene: se reintentan cada 5 minutos.
+export const startProveDiConsegna = () => {
+  if (env.NODE_ENV !== "production") return;
+  setInterval(() => void riprovaProveDiConsegna().catch((err) => console.error("[collegamenti] prove di consegna:", err.message)), 5 * 60 * 1000).unref();
+};
+

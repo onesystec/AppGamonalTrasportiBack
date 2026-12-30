@@ -41,10 +41,12 @@ import {
   updateDeclaraciones,
 } from "../controllers/record.controller.js";
 import { create as createFile, list as listFiles, reinviaBolla } from "../controllers/recordFile.controller.js";
+import { get as getRicezione, save as saveRicezione } from "../controllers/pruebaEntrega.controller.js";
 import { authenticate } from "../middlewares/authenticate.js";
 import { authorize } from "../middlewares/authorize.js";
-import { upload } from "../middlewares/upload.js";
+import { upload, uploadFirma } from "../middlewares/upload.js";
 import { validate } from "../middlewares/validate.js";
+import { ricezioneSchema } from "../validators/pruebaEntrega.validator.js";
 import { progressQuerySchema } from "../validators/meta.validator.js";
 import {
   confirmarVehiculoAsignacionSchema,
@@ -191,5 +193,8 @@ router.post("/:id/cierre-solicitud/rechazar", authorize("OWNER", "ADMIN"), valid
 router.post("/:id/retiro", authorize("CHOFER"), validate(idParamSchema, "params"), upload.single("archivo"), confirmarRetiro);
 router.post("/:id/files/:fileId/reinvia-bolla", validate(bollaReenvioParamSchema, "params"), reinviaBolla);
 router.get("/:id/files", validate(idParamSchema, "params"), listFiles);
+// Nombre y firma de quien recibe el paquete (servicios DHL que llegaron por una app conectada).
+router.get("/:id/ricezione", authorize("CHOFER"), validate(idParamSchema, "params"), getRicezione);
+router.post("/:id/ricezione", authorize("CHOFER"), validate(idParamSchema, "params"), uploadFirma.single("firma"), validate(ricezioneSchema), saveRicezione);
 
 export default router;

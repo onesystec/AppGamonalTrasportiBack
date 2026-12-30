@@ -10,6 +10,7 @@ import {
   findRecordFilesByRecordId,
 } from "../models/recordFile.model.js";
 import { env } from "../config/env.js";
+import { prisma } from "../config/prisma.js";
 import { deleteObject, getObjectBuffer, getSignedUrlForKey, uploadObject } from "./storage.service.js";
 import { inviaAllegato, notificaAllegato } from "./collegamentoInvio.service.js";
 import { compressImage } from "../utils/imageProcessor.js";
@@ -116,7 +117,8 @@ export const deleteFile = async (actor, id) => {
 // Usado por record.service.js antes de borrar un record, para no dejar archivos huerfanos en R2.
 export const purgeFilesForRecord = async (recordId) => {
   const files = await findRecordFilesByRecordId(recordId);
-  await Promise.all(files.map((file) => deleteObject(file.archivoKey)));
+  const prueba = await prisma.pruebaEntrega.findUnique({ where: { recordId }, select: { firmaKey: true } });
+  await Promise.all([...files.map((file) => deleteObject(file.archivoKey)), ...(prueba?.firmaKey ? [deleteObject(prueba.firmaKey)] : [])]);
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;

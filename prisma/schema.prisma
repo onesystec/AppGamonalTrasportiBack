@@ -809,6 +809,8 @@ model Record {
 
   vehiculoHistorial RecordVehiculoHistorial[]
 
+  pruebaEntrega PruebaEntrega?
+
   @@index([fechaServicio])
   @@index([driverId])
   @@index([horasEstado])
@@ -878,6 +880,23 @@ model RecordFile {
 
   @@index([recordId])
   @@map("record_files")
+}
+
+// Prueba de entrega que pide DHL: nombre de quien recibe el paquete y su firma, o el motivo por el que nadie firmo. Va aparte de RecordFile para que la
+// firma no aparezca entre las fotos del servicio ni en el portal del cliente. "id" es tambien el fileId con el que se manda la firma a la otra app
+// (reintentar no la duplica) y "enviadaAt" queda cuando la otra app ya la tiene.
+model PruebaEntrega {
+  id          String    @id @default(uuid())
+  recordId    String    @unique
+  record      Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  recibidoPor String?
+  motivo      String?
+  firmaKey    String?
+  enviadaAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([enviadaAt, createdAt])
+  @@map("pruebas_entrega")
 }
 
 // Estado del ultimo sync manual con la hoja de AppSheet ("APP GT 1.0"). Una sola
@@ -1632,6 +1651,8 @@ model SolicitudServicio {
   collegamentoId String?
   collegamento   Collegamento? @relation(fields: [collegamentoId], references: [id], onDelete: SetNull)
   recordRemotoId String?
+  // Tipo de servicio tal como lo manda la app de origen ("DHL", "AB_SERVICE"...): decide si al entregar se pide nombre y firma (ver PruebaEntrega).
+  servicioRemoto String?
   // Ultimo estado / chofer / targa que se aviso a la app de origen ({ estado, autista, targa }): solo se vuelve a avisar si cambia.
   ultimoEnviado  Json?
   // Ultimo servicio tal como lo mando la app de origen (el cuerpo de /servizi sin recordId): sirve para saber que cambio cuando lo vuelve a mandar.
