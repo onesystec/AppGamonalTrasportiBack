@@ -22,6 +22,7 @@ import {
   stessoHash,
 } from "./collegamentoInvio.service.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
+import { recalcularViajes } from "./rutaEstimada.service.js";
 import { ownerAndResponsableIds } from "./solicitud.service.js";
 
 // App collegate: conexion segura entre apps One Driver. App Piazza (A) asigna servicios a Gamonal (B) y Gamonal le responde.
@@ -337,6 +338,7 @@ export const reconciliarAnuladosConectados = async () => {
   if (anulados.length === 0) return 0;
   const { count } = await prisma.record.updateMany({ where: { id: { in: anulados }, estado: "IN_SOSPESO" }, data: { estado: "ANNULLATO" } });
   if (count > 0) console.log(`[collegamenti] ${count} servicio(s) anulados por la app conectada pasaron a Anulado`);
+  if (count > 0) await recalcularViajes(anulados);
   return count;
 };
 
@@ -414,6 +416,7 @@ export const riceviServizio = async (riga, s) => {
         const ultimo = await prisma.cambioServicio.findFirst({ where: { solicitudId: esistente.id, campo: { in: ["app_annullata", "app_ricevuto"] } }, orderBy: { createdAt: "desc" }, select: { campo: true } });
         if (ultimo?.campo === "app_annullata") {
           const { count } = await prisma.record.updateMany({ where: { id: esistente.record.id, estado: "ANNULLATO" }, data: { estado: "IN_SOSPESO" } });
+          if (count > 0) void recalcularViajes([esistente.record.id]);
           if (count > 0) await registraHito(riga, esistente.id, esistente.record.id, "app_ricevuto", `Reasignado por ${riga.remotoNome}: el servicio se reabrió`);
         }
       }
@@ -488,6 +491,7 @@ export const riceviAnnullo = async (riga, recordRemotoId, { motivo } = {}) => {
       });
       if (eliminato && count === 0) return { ok: true };
       const anulado = count > 0;
+      if (anulado) void recalcularViajes([record.id]);
       const quien = `Anulado por ${riga.remotoNome}${motivo ? `: ${motivo}` : ""}`;
       await registraCambi({
         riga,

@@ -9,6 +9,7 @@ import { findRecordById, updateRecordById } from "../models/record.model.js";
 import { AppError } from "../utils/AppError.js";
 import { distanceMeters, estimateDriveMinutes } from "../utils/stopDetection.js";
 import { findGroupMembers } from "../models/compactado.model.js";
+import { wasWorked } from "../utils/workedRecords.js";
 import { geocodeAddress } from "./geocoding.service.js";
 import { agruparPagos, pagoCompacto, pagoTexto, peajeLabel, peajesEnRuta } from "./peajes.service.js";
 import { getTarifario, guardarPeajesRuta } from "./peajesEstimados.service.js";
@@ -132,22 +133,26 @@ const placedStops = (record) =>
 
 // Puntos del circuito: base (lugar de espera), retiros distintos (uno solo si todos retiran en el mismo lugar) y
 // paradas de todos los servicios en orden. null si alguna parada no esta ubicada en el mapa.
-const circuitPoints = async (members) => {
-  if (members.some((m) => (m.stops ?? []).length === 0 || placedStops(m).length !== m.stops.length)) return null;
-  const base = await baseDe(members[0]);
+export const circuitPoints = async (members) => {
+  // Un anulado (o reprogramado) sin km no se hizo: dentro de un viaje sus paradas no se recorren ni se pagan. Si no se hizo ninguno
+  // (o es un servicio suelto) se deja el circuito de todos, que solo sirve para verlo en el mapa.
+  const hechos = members.filter(wasWorked);
+  const recorridos = hechos.length > 0 ? hechos : members;
+  if (recorridos.some((m) => (m.stops ?? []).length === 0 || placedStops(m).length !== m.stops.length)) return null;
+  const base = await baseDe(recorridos[0]);
   const retiros = [];
   const vueltas = [];
   const falta = (lista, punto) => !lista.some((r) => distanceMeters(r, punto) <= CIRCUIT_SAME_PLACE_M);
-  for (const m of members) {
+  for (const m of recorridos) {
     const pickup = retiroDe(m);
     // Sin retiro propio, o si es la misma base, no hay tramo hasta ahi: va directo a la primera parada.
     if (!pickup || distanceMeters(base, pickup) <= CIRCUIT_SAME_PLACE_M) continue;
     if (falta(retiros, pickup)) retiros.push(pickup);
     if (vuelveAlRetiro(m) && falta(vueltas, pickup)) vueltas.push(pickup);
   }
-  const paradas = members.flatMap(placedStops);
+  const paradas = recorridos.flatMap(placedStops);
   // "¿Pasa por Brennero?" / "¿Pasa por Frejus?": en un viaje compacto basta con que lo marque uno de sus servicios.
-  const pasos = pasosDe({ pasaPorBrennero: members.some((m) => m.pasaPorBrennero), pasaPorFrejus: members.some((m) => m.pasaPorFrejus) });
+  const pasos = pasosDe({ pasaPorBrennero: recorridos.some((m) => m.pasaPorBrennero), pasaPorFrejus: recorridos.some((m) => m.pasaPorFrejus) });
   return { base, retiros, paradas, pasos, vueltas };
 };
 
@@ -489,6 +494,16 @@ export const ensureCircuit = async (recordId, { force = false } = {}) => {
     }
   }
   return circuito;
+};
+
+// Al anular (o reabrir) un servicio de un viaje compacto cambian las paradas del viaje: su circuito se vuelve a calcular.
+export const recalcularViajes = async (recordIds) => {
+  try {
+    const filas = await prisma.record.findMany({ where: { id: { in: recordIds }, compactadoId: { not: null } }, select: { id: true, compactadoId: true } });
+    for (const id of new Map(filas.map((f) => [f.compactadoId, f.id])).values()) await ensureCircuitSafe(id);
+  } catch (err) {
+    console.error("No se pudo recalcular el viaje compacto:", err.message);
+  }
 };
 
 // Igual, sin romper nunca el flujo que lo llama.

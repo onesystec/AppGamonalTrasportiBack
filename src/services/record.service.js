@@ -51,7 +51,7 @@ import { soloEntregado } from "../config/payRates.js";
 import { toRomeParts } from "../constants/appsheetMaps.js";
 import { OPEN_STATES, setGroupOpenEstado } from "../models/compactado.model.js";
 import { viajesAplican } from "../config/viajes.js";
-import { circuitoDeServicio, ensureCircuitSafe } from "./rutaEstimada.service.js";
+import { circuitoDeServicio, ensureCircuitSafe, recalcularViajes } from "./rutaEstimada.service.js";
 import { canAccessRecordArea, recordAreaWhere } from "../utils/areaAccess.js";
 import { AppError } from "../utils/AppError.js";
 import { chunk, EXPORT_CHUNK_SIZE } from "../utils/chunk.js";
@@ -1347,6 +1347,9 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
 
   // Marcar o desmarcar "pasa por Brennero" / "pasa por Frejus": el circuito (ida y vuelta de los mapas) se calcula de nuevo en segundo plano.
   if (updated.pasaPorBrennero !== record.pasaPorBrennero || updated.pasaPorFrejus !== record.pasaPorFrejus) void ensureCircuitSafe(id);
+
+  // Entrar o salir de Anulado cambia las paradas del viaje compacto.
+  if ((updated.estado === "ANNULLATO") !== (record.estado === "ANNULLATO")) void recalcularViajes([id]);
 
   // Traspaso cargado por la oficina: la app conectada ve quien lo lleva ahora, y si ya estaba entregado se le vuelve a avisar al cliente.
   if (traspasoTocado) {
