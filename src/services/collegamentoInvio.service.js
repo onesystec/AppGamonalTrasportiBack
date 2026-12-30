@@ -253,17 +253,33 @@ export const riprovaProveDiConsegna = async () => {
   for (const p of pendientes) await sincronizza({ recordId: p.recordId }, { esperas: [] }).catch((err) => console.error("[collegamenti] prova di consegna:", err.message));
 };
 
-// Despues de un cambio masivo (estado automatico, viaje compactado...): revisa los servicios abiertos que vinieron por una conexion.
+const LOTE_APERTI = 200;
+
+// Entregado y ya avisado como tal: no queda nada que mandar. Un paquete pasado a otro chofer se revisa siempre, porque el original figura
+// entregado aunque el ultimo chofer todavia lo lleve.
+const entregaAvisada = (s) => s.record.estado === "CONSEGNATO" && s.ultimoEnviado?.estado === "CONSEGNATO" && !s.record.continuaciones.some((c) => c.traspasoDesde);
+
+// Despues de un cambio masivo (estado automatico, viaje compactado...): revisa los servicios abiertos que vinieron por una conexion, y los
+// entregados cuyo aviso de entrega aun no salio. Todos, por lotes: un tope dejaria avisos sin mandar.
 export const sincronizzaAperti = () =>
   seguro(
     "aggiornamenti",
     (async () => {
-      const aperti = await prisma.solicitudServicio.findMany({
-        where: { recordRemotoId: { not: null }, estado: "ACEPTADA", recordId: { not: null }, record: { estado: { notIn: ["ANNULLATO"] } } },
-        select: { id: true },
-        take: 200,
-      });
-      for (const s of aperti) await sincronizza({ solicitudId: s.id }).catch((err) => console.error("[collegamenti] aggiornamento:", err.message));
+      let despuesDe = "";
+      let lote;
+      do {
+        lote = await prisma.solicitudServicio.findMany({
+          where: { id: { gt: despuesDe }, recordRemotoId: { not: null }, estado: "ACEPTADA", recordId: { not: null }, record: { estado: { notIn: ["ANNULLATO"] } } },
+          select: { id: true, ultimoEnviado: true, record: { select: { estado: true, ...MARCA_DE_PASE } } },
+          orderBy: { id: "asc" },
+          take: LOTE_APERTI,
+        });
+        for (const s of lote) {
+          if (entregaAvisada(s)) continue;
+          await sincronizza({ solicitudId: s.id }).catch((err) => console.error("[collegamenti] aggiornamento:", err.message));
+        }
+        despuesDe = lote.at(-1)?.id;
+      } while (lote.length === LOTE_APERTI);
     })()
   );
 
