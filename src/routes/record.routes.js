@@ -14,6 +14,7 @@ import {
   listByMonth,
   listPending,
   listSinAsignar,
+  listUltimosAplicativos,
   listSummaryByMonth,
   recordChanges,
   recorridoReal,
@@ -81,6 +82,8 @@ router.get("/", list);
 router.get("/pending", listPending);
 // Servicios sin chofer o sin vehiculo, de cualquier fecha (panel "Por asignar" del Registro de la oficina).
 router.get("/sin-asignar", authorize("OWNER", "ADMIN"), listSinAsignar);
+// Ultimo Milano / Roma de cada chofer, para ofrecerlo al asignar un servicio DHL.
+router.get("/ultimos-aplicativos", authorize("OWNER", "ADMIN"), listUltimosAplicativos);
 router.get("/search", search);
 router.get("/sin-sustentar", validate(progressQuerySchema, "query"), sinSustentar);
 // Servicios compactados (varios servicios de un chofer en un solo viaje): solo Admin/Responsable.

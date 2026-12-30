@@ -52,6 +52,7 @@ import { toRomeParts } from "../constants/appsheetMaps.js";
 import { OPEN_STATES, setGroupOpenEstado } from "../models/compactado.model.js";
 import { viajesAplican } from "../config/viajes.js";
 import { circuitoDeServicio, ensureCircuitSafe, recalcularViajes } from "./rutaEstimada.service.js";
+import { ultimosPorChofer } from "../utils/aplicativos.js";
 import { canAccessRecordArea, recordAreaWhere } from "../utils/areaAccess.js";
 import { AppError } from "../utils/AppError.js";
 import { chunk, EXPORT_CHUNK_SIZE } from "../utils/chunk.js";
@@ -869,6 +870,16 @@ export const listPendingRecordsForActor = async (actor) => {
   const spedizzioneFilter = listFilterForActor(actor);
   const records = await attachFaltantes(await attachFuel(await findRecordsPending({ driverId, gte, lt, spedizzioneFilter })));
   return records.map((record) => toResponse(record, actor));
+};
+
+// Ultimo Milano / Roma de cada chofer (90 dias): la oficina lo ve primero al asignar un servicio DHL.
+export const ultimosAplicativosForActor = async () => {
+  const filas = await prisma.record.findMany({
+    where: { aplicativo: { not: null }, estado: { not: "ANNULLATO" }, fechaServicio: { gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) } },
+    orderBy: [{ fechaServicio: "desc" }, { eta: "desc" }],
+    select: { driverId: true, aplicativo: true },
+  });
+  return ultimosPorChofer(filas);
 };
 
 // Servicios por asignar (sin chofer o sin vehiculo) de cualquier fecha, para el panel de arriba del Registro de la oficina. Cada Responsable ve solo los de sus areas.

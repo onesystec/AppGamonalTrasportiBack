@@ -16,6 +16,7 @@ import {
   getRecordByIdForActor,
   listPendingRecordsForActor,
   listSinAsignarForActor,
+  ultimosAplicativosForActor,
   listRecordsForActor,
   listRecordsResumenForActor,
   listRecordsSummaryForActor,
@@ -103,6 +104,10 @@ export const exportRecords = asyncHandler(async (req, res) => {
 });
 
 // Panel de "Pendientes" de Registros: acotado a +/-3 dias, no el historico completo.
+export const listUltimosAplicativos = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: { ultimos: await ultimosAplicativosForActor() } });
+});
+
 export const listSinAsignar = asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   res.status(200).json({ success: true, data: { records: await listSinAsignarForActor(req.user) } });
