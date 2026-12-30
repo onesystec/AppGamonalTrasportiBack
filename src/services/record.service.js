@@ -1318,8 +1318,8 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
       }
     }
   }
-  // Si el servicio vino de una app conectada (App Piazza), se le avisa el cambio de estado, chofer o vehiculo (solo manda si algo cambio).
-  if (confirmarVehiculo || updated.estado !== record.estado || updated.driverId !== record.driverId || updated.vehicleId !== record.vehicleId) void sincronizzaSicuro({ recordId: id });
+  // Si el servicio vino de una app conectada (App Piazza), se le avisa el cambio de estado, chofer, vehiculo o Milano/Roma (solo manda si algo cambio).
+  if (confirmarVehiculo || updated.estado !== record.estado || updated.driverId !== record.driverId || updated.vehicleId !== record.vehicleId || updated.aplicativo !== record.aplicativo) void sincronizzaSicuro({ recordId: id });
   if (viaje.estadoViaje) void sincronizzaAperti();
 
   // Al cerrar el servicio (Entregado) se compara el recorrido real del vehiculo con el plan y se guarda el resumen (en segundo plano).

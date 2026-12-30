@@ -60,7 +60,7 @@ const reiniciar = ({ servicioRemoto = "DHL", servicio = "DHL_MILANO", estado = "
 const collegamento = { id: "c1", stato: "ATTIVO", ruolo: "CLIENTE", remotoUrl: "https://piazza.example", remotoId: "abc", tokenUscente: encryptSecret("token"), vehiculosCondivisos: [] };
 
 prisma.record.findUnique = async () => record;
-prisma.solicitudServicio.findFirst = async () => ({ ...solicitud, collegamento, record: { id: record.id, estado: record.estado, driver: { nombre: "Ana", apellido: "Uno" }, vehicle: null } });
+prisma.solicitudServicio.findFirst = async () => ({ ...solicitud, collegamento, record: { id: record.id, estado: record.estado, aplicativo: record.aplicativo, driver: { nombre: "Ana", apellido: "Uno" }, vehicle: null } });
 prisma.solicitudServicio.updateMany = async ({ data }) => Object.assign(solicitud, data) && { count: 1 };
 prisma.collegamento.update = async () => ({});
 prisma.pruebaEntrega.findUnique = async ({ where }) => pruebas.get(where.recordId) ?? null;
@@ -170,4 +170,26 @@ test("nadie firmo: solo el motivo, sin archivo; sin prueba, el aviso es el de si
   reiniciar({ estado: "CONSEGNATO" });
   await sincronizza({ recordId: "r1" }, sinEsperas);
   assert.deepEqual(Object.keys(llamadas[0].body).sort(), ["autista", "estado", "recordId", "targa", "tipo"]);
+});
+
+test("el Milano N / Roma N de Gamonal viaja en el aviso de los DHL, y se repite si cambia", async () => {
+  reiniciar({ estado: "IN_SOSPESO" });
+  record.aplicativo = "MILANO_5";
+  await sincronizza({ recordId: "r1" }, sinEsperas);
+  assert.equal(llamadas[0].body.aplicativo, "MILANO_5");
+
+  llamadas.length = 0;
+  await sincronizza({ recordId: "r1" }, sinEsperas);
+  assert.equal(llamadas.length, 0);
+
+  record.aplicativo = "ROMA_2";
+  await sincronizza({ recordId: "r1" }, sinEsperas);
+  assert.equal(llamadas[0].body.aplicativo, "ROMA_2");
+
+  for (const caso of [{ servicioRemoto: "AB_SERVICE", servicio: "AB_SERVICE" }, {}]) {
+    reiniciar({ ...caso, estado: "IN_SOSPESO" });
+    if (caso.servicio) record.aplicativo = "MILANO_5";
+    await sincronizza({ recordId: "r1" }, sinEsperas);
+    assert.equal("aplicativo" in llamadas[0].body, false);
+  }
 });

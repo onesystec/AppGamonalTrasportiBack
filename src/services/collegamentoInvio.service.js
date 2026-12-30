@@ -5,6 +5,7 @@ import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_CORREO } from "../constants/sinAsignar.js";
 import { OPEN_STATES } from "../models/compactado.model.js";
+import { esDhlRemoto } from "../constants/pruebaEntrega.js";
 import { AppError } from "../utils/AppError.js";
 import { hostPrivato } from "../utils/codiceCollegamento.js";
 import { decryptSecret } from "../utils/secretBox.js";
@@ -121,13 +122,16 @@ export const datiAggiornamento = (record, visibles) => ({
   targa: !(OPEN_STATES.includes(record.estado) && ["PENDIENTE", "VEHICULO_PENDIENTE"].includes(record.aceptacionChofer)) ? targaParaCliente(record.vehicle, visibles) : null,
 });
 
+// El Milano N / Roma N con el que Gamonal hace un servicio DHL: la otra app lo usa en lugar del suyo. Sin numero (o si no es DHL) no se manda nada.
+const datoAplicativo = (solicitud, record) => (esDhlRemoto(solicitud) && record.aplicativo ? { aplicativo: record.aplicativo } : {});
+
 // Campo por campo (Postgres guarda el JSON con otro orden de claves, asi que no sirve comparar el texto).
-export const stessiDati = (a, b) => Boolean(a && b) && a.estado === b.estado && (a.autista ?? null) === (b.autista ?? null) && (a.targa ?? null) === (b.targa ?? null);
+export const stessiDati = (a, b) => Boolean(a && b) && a.estado === b.estado && (a.autista ?? null) === (b.autista ?? null) && (a.targa ?? null) === (b.targa ?? null) && (a.aplicativo ?? null) === (b.aplicativo ?? null);
 
 const INCLUDE_SYNC = {
   collegamento: true,
   empresa: { include: { collegamento: true } },
-  record: { select: { id: true, estado: true, aceptacionChofer: true, driver: { select: { nombre: true, apellido: true, correoElectronico: true } }, vehicle: { select: { targa: true } }, ...MARCA_DE_PASE } },
+  record: { select: { id: true, estado: true, aplicativo: true, aceptacionChofer: true, driver: { select: { nombre: true, apellido: true, correoElectronico: true } }, vehicle: { select: { targa: true } }, ...MARCA_DE_PASE } },
 };
 // Lo que se toma de quien lleva ahora un paquete pasado entre choferes.
 const DEL_ULTIMO_TRAMO = { aceptacionChofer: true, driver: INCLUDE_SYNC.record.select.driver, vehicle: INCLUDE_SYNC.record.select.vehicle };
@@ -218,7 +222,7 @@ export const sincronizza = async ({ solicitudId, recordId }, { forzar = false, e
 
   const collegamento = collegamentoAttivo(solicitud);
   const [record] = await aVistaCliente([solicitud.record], DEL_ULTIMO_TRAMO);
-  const dati = datiAggiornamento(record, await targasVisiblesDe(collegamento.vehiculosCondivisos));
+  const dati = { ...datiAggiornamento(record, await targasVisiblesDe(collegamento.vehiculosCondivisos)), ...datoAplicativo(solicitud, record) };
   // Nombre y firma de quien recibio: van con el aviso de entrega (y se vuelven a mandar con "Reinvia").
   const prueba = dati.estado === "CONSEGNATO" ? await prisma.pruebaEntrega.findUnique({ where: { recordId: solicitud.record.id } }) : null;
   const mandarPrueba = Boolean(prueba && (forzar || !prueba.enviadaAt));

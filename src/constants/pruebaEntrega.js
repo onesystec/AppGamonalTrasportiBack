@@ -4,8 +4,11 @@ export const SERVICIOS_CON_FIRMA = ["DHL"];
 export const MOTIVOS_SIN_FIRMA = ["CONCIERGE", "ABSENT", "REFUSED", "OTHER"];
 
 // servicioRemoto es lo que manda la otra app. Las solicitudes que llegaron antes de guardarlo se reconocen por el area (DHL Milano / DHL Roma).
-export const pideFirma = ({ servicioRemoto, servicio }) =>
-  servicioRemoto ? SERVICIOS_CON_FIRMA.includes(servicioRemoto.trim().toUpperCase()) : servicio === "DHL_MILANO" || servicio === "DHL_ROMA";
+const tipoRemoto = ({ servicioRemoto, servicio }) =>
+  servicioRemoto ? servicioRemoto.trim().toUpperCase() : servicio === "DHL_MILANO" || servicio === "DHL_ROMA" ? "DHL" : null;
+
+export const esDhlRemoto = (solicitud) => tipoRemoto(solicitud) === "DHL";
+export const pideFirma = (solicitud) => SERVICIOS_CON_FIRMA.includes(tipoRemoto(solicitud));
 
 // Nombre y apellido: al menos dos palabras.
 export const limpiarNombre = (valor) => String(valor ?? "").trim().replace(/\s+/g, " ");
