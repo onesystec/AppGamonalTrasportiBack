@@ -57,15 +57,8 @@ import { compressImage } from "../utils/imageProcessor.js";
 import { pointInPolygon } from "../utils/pointInPolygon.js";
 import { AppError } from "../utils/AppError.js";
 import { romeDay } from "../utils/romeTime.js";
-import { camposDelHubCambiados, flotaDesdeHub } from "../utils/hubSync.js";
 
-// GMNL Logistic es la fuente principal de la flota cuando la sincronizacion esta encendida (HUB_SYNC=1, ver hubSync.service.js).
-const flotaEnGmnl = () => flotaDesdeHub(env);
-const EN_GMNL = "Los vehiculos se gestionan en GMNL Logistic";
-// Vehiculo enlazado con GMNL que tiene odometro alla: sus km de uso (odometro y proximo service) los manda GMNL. Los km de cada servicio no dependen de esto.
-const kmEnGmnl = (vehicle) => flotaEnGmnl() && vehicle.hubId != null && vehicle.kmGmnl === true;
-
-const FILE_FIELDS = ["imagen", "libreto", "assicurazione"];
+const FILE_FIELDS = ["imagen", "libreto", "assicurazione", "bollo", "otroDoc"];
 
 // Mismo poligono que dibuja el Mapa en el front (src/lib/geo/milanoZones.json,
 // copiado aca) - fs.readFileSync en vez de "import ... with { type: 'json' }" porque
@@ -134,8 +127,6 @@ const toResponse = async (vehicle) => ({
   empresa: vehicle.empresa,
   // Enlazado con GMNL Logistic: con la sincronizacion encendida, matricula, modelo, estado, empresa y vencimientos se editan alli.
   hubId: vehicle.hubId ?? null,
-  gestionadoEnGmnl: vehicle.hubId != null && flotaEnGmnl(),
-  kmEnGmnl: kmEnGmnl(vehicle),
   createdAt: vehicle.createdAt,
   updatedAt: vehicle.updatedAt,
   // Solo viene cuando la consulta incluyo los choferes (lista de vehiculos).
@@ -151,7 +142,7 @@ export const createVehicleRecordForActor = async (data, files) => {
   // Se puede crear aqui aunque la flota venga de GMNL: queda sin enlazar y se enlaza sola si alli aparece la misma matricula.
   const id = randomUUID();
 
-  const [imagenKey, libretoKey, assicurazioneKey] = await Promise.all(
+  const [imagenKey, libretoKey, assicurazioneKey, bolloKey, otroDocKey] = await Promise.all(
     FILE_FIELDS.map((field) => uploadVehicleFile(files?.[field]?.[0], field, id))
   );
 
@@ -174,6 +165,8 @@ export const createVehicleRecordForActor = async (data, files) => {
     imagenKey,
     libretoKey,
     assicurazioneKey,
+    bolloKey,
+    otroDocKey,
   });
 
   invalidateVehiclesCache();
@@ -216,16 +209,6 @@ export const updateVehicleForActor = async (id, data, files) => {
   if (!vehicle) {
     throw new AppError("Vehiculo no encontrado", 404);
   }
-  if (flotaEnGmnl() && vehicle.hubId != null) {
-    const bloqueados = camposDelHubCambiados(vehicle, data);
-    if (bloqueados.length) throw new AppError(`${EN_GMNL}: ${bloqueados.join(", ")} se cambian alli.`, 409, Object.fromEntries(bloqueados.map((c) => [c, ["Se edita en GMNL Logistic"]])));
-  }
-
-  // Libreto y Assicurazione llegan de GMNL (Libretto y Seguro): en un vehiculo enlazado se suben alli.
-  if (flotaEnGmnl() && vehicle.hubId != null && (files?.libreto?.[0] || files?.assicurazione?.[0] || files?.imagen?.[0])) {
-    throw new AppError(`${EN_GMNL}: la foto, el Libreto y la Assicurazione se suben alli (Documentos > Libretto / Seguro) y llegan aqui solos.`, 409);
-  }
-
   const payload = { ...data };
 
   for (const field of FILE_FIELDS) {
@@ -259,8 +242,6 @@ export const registerKmForActor = async (id, data, actorId) => {
   if (!vehicle) {
     throw new AppError("Vehiculo no encontrado", 404);
   }
-  if (kmEnGmnl(vehicle)) throw new AppError(`${EN_GMNL}: los km y el proximo service se cargan alli y llegan aqui solos.`, 409);
-
   const fecha = data.fechaUltimoMantenimiento;
   if (fecha && fecha > romeDay()) throw new AppError("La fecha del tagliando no puede ser futura", 400, { fechaUltimoMantenimiento: ["No puede ser futura"] });
   const nuevoTagliando = data.kmUltimoMantenimiento !== undefined || fecha !== undefined;
@@ -318,8 +299,6 @@ export const registerKmForActor = async (id, data, actorId) => {
 export const refreshVehicleKmForActor = async (id) => {
   const vehicle = await findVehicleById(id);
   if (!vehicle) throw new AppError("Vehiculo no encontrado", 404);
-  // Con GMNL los km llegan del hub: no se cuenta el GPS aqui.
-  if (kmEnGmnl(vehicle)) return { vehicle: await toResponse(vehicle), gps: { estado: "GMNL", pendientes: 0, kmGps: 0 } };
   const gps = await syncVehicleKm(id, { maxCalls: 25, forceToday: true });
   const updated = await findVehicleById(id);
   return { vehicle: await toResponse(updated), gps: { estado: gps.estado, pendientes: gps.pendientes, kmGps: gps.kmGps } };
@@ -604,7 +583,6 @@ export const runAreaCMonitor = async () => {
 // apagado justo ahora, no aparece esta vez, pero se importa solo la proxima vez que
 // este encendido y se vuelva a correr esto.
 export const syncVehiclesFromVelocityFleetForActor = async () => {
-  if (flotaEnGmnl()) throw new AppError(`${EN_GMNL}: los vehiculos nuevos se crean alli.`, 409);
   let positions = [];
   let velocityError = null;
   try {
@@ -834,9 +812,8 @@ export const deleteVehicleForActor = async (id) => {
   if (!vehicle) {
     throw new AppError("Vehiculo no encontrado", 404);
   }
-  if (flotaEnGmnl() && vehicle.hubId != null) throw new AppError(`${EN_GMNL}: dalo de baja alli (aqui queda archivado, sin perder sus servicios).`, 409);
 
-  const keysToDelete = [vehicle.imagenKey, vehicle.libretoKey, vehicle.assicurazioneKey].filter(Boolean);
+  const keysToDelete = [vehicle.imagenKey, vehicle.libretoKey, vehicle.assicurazioneKey, vehicle.bolloKey, vehicle.otroDocKey].filter(Boolean);
   await Promise.all(keysToDelete.map(deleteObject));
 
   await deleteVehicleById(id);

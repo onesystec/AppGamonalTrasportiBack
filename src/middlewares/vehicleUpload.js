@@ -14,7 +14,7 @@ const fileFilter = (req, file, cb) => {
     return cb(null, true);
   }
 
-  if (file.fieldname === "libreto" || file.fieldname === "assicurazione") {
+  if (["libreto", "assicurazione", "bollo", "otroDoc"].includes(file.fieldname)) {
     if (file.mimetype !== "application/pdf") {
       return cb(new AppError(`${file.fieldname} debe ser un PDF`, 400));
     }

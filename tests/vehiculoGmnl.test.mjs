@@ -1,4 +1,4 @@
-// Vehiculo enlazado con GMNL: sus km de uso los manda GMNL (no se cargan ni se cuentan por GPS aqui) y la ficha muestra el chofer habitual estimado.
+// Vehiculo que venia enlazado con GMNL: aqui se edita entero y la ficha muestra el chofer habitual estimado.
 // Usa la base LOCAL (GAMONAL_TEST_DATABASE_URL a localhost).
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -65,34 +65,23 @@ describe("Vehiculo enlazado con GMNL (base local)", { skip: !dbOk && "falta GAMO
     assert.equal(status, 200);
     assert.equal(body.data.vehicle.choferHabitual.nombre, "Ana Test");
     assert.equal(body.data.vehicle.choferHabitual.dias, 2);
-    assert.equal(body.data.vehicle.kmEnGmnl, true);
     const lista = await api("GET", "/vehiculos");
     assert.equal((lista.body.data.vehicles ?? lista.body.data).find((v) => v.id === ids.enlazado).choferHabitual, undefined);
   });
 
-  test("los km de un vehiculo enlazado no se cargan a mano ni se cambian por el PATCH; los de uno propio si", async () => {
-    const mantenimiento = { kmUltimoMantenimiento: 1200, kmActual: 1500, fechaUltimoMantenimiento: "2026-12-01" };
-    const bloqueado = await api("POST", `/vehiculos/${ids.enlazado}/mantenimiento`, mantenimiento);
-    assert.equal(bloqueado.status, 409);
-    const patch = await fetch(`${base}/api/vehiculos/${ids.enlazado}`, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ kmActual: 99999 }) });
-    assert.equal(patch.status, 409);
-    const gps = await api("POST", `/vehiculos/${ids.enlazado}/km-gps`);
-    assert.equal(gps.status, 200);
-    assert.equal(gps.body.data.gps.estado, "GMNL");
-    const propio = await api("POST", `/vehiculos/${ids.propio}/mantenimiento`, { kmUltimoMantenimiento: 1200, kmActual: 1500 });
-    assert.equal(propio.status, 200);
-    // Enlazado pero sin odometro en GMNL: sus km se siguen cargando aqui.
-    const sinKm = await api("POST", `/vehiculos/${ids.enlazadoSinKm}/mantenimiento`, { kmUltimoMantenimiento: 1200, kmActual: 1500 });
-    assert.equal(sinKm.status, 200);
+  test("los km y los datos de un vehiculo que venia enlazado con GMNL se cambian aqui", async () => {
+    const mantenimiento = await api("POST", `/vehiculos/${ids.enlazado}/mantenimiento`, { kmUltimoMantenimiento: 1200, kmActual: 1500 });
+    assert.equal(mantenimiento.status, 200);
+    const patch = await api("PATCH", `/vehiculos/${ids.enlazado}`, { estado: "EN_MANTENIMIENTO", marca: "Fiat" });
+    assert.equal(patch.status, 200, JSON.stringify(patch.body));
     const v = await prisma.vehiculo.findUnique({ where: { id: ids.enlazado } });
-    assert.equal(v.kmActual, 1000);
+    assert.deepEqual([v.kmActual, v.estado, v.marca], [1500, "EN_MANTENIMIENTO", "Fiat"]);
   });
 
-  test("con la flota en GMNL tambien se puede crear un vehiculo aqui: queda sin enlazar y sus km se cargan aqui", async () => {
+  test("un vehiculo nuevo queda sin enlazar", async () => {
     const r = await api("POST", "/vehiculos", { targa: "GM444DD", modelo: "Furgon nuevo", area: "DHL", combustible: "DIESEL" });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     const v = await prisma.vehiculo.findUnique({ where: { targa: "GM444DD" } });
     assert.equal(v.hubId, null);
-    assert.equal(r.body.data.vehicle.gestionadoEnGmnl, false);
   });
 });

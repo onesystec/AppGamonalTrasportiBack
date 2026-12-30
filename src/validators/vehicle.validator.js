@@ -32,6 +32,26 @@ const booleanFromFormSchema = z
   .union([z.boolean(), z.enum(["true", "false"])])
   .transform((value) => value === true || value === "true");
 
+// Ficha del vehiculo (marca, VIN, seguro, bollo...). Un texto vacio borra el dato.
+const vacioANull = (schema) => z.preprocess((value) => (value === "" ? null : value), schema.nullable().optional());
+const textoFicha = (max = 120) => vacioANull(z.string().trim().max(max, `Maximo ${max} caracteres`));
+const fechaFicha = vacioANull(z.coerce.date({ errorMap: () => ({ message: "Fecha invalida" }) }));
+const fichaFields = {
+  marca: textoFicha(),
+  tipo: textoFicha(),
+  anio: vacioANull(z.coerce.number().int().min(1950, "Año invalido").max(2100, "Año invalido")),
+  vin: textoFicha(),
+  codigo: textoFicha(),
+  notas: textoFicha(4000),
+  estadoNota: textoFicha(500),
+  fechaCompra: fechaFicha,
+  titular: textoFicha(),
+  companiaSeguro: textoFicha(),
+  estadoCobertura: textoFicha(),
+  bolloVence: fechaFicha,
+  otroDocVence: fechaFicha,
+};
+
 export const createVehicleSchema = z.object({
   targa: targaSchema,
   modelo: z.string().trim().min(1, "El modelo es obligatorio"),
@@ -64,6 +84,7 @@ export const updateVehicleSchema = z.object({
   autorizadoAreaC: booleanFromFormSchema.optional(),
   mostrarEnMapa: booleanFromFormSchema.optional(),
   empresa: z.enum(EMPRESA_VEHICULO_VALUES).optional(),
+  ...fichaFields,
 });
 
 // Mostrar u ocultar en el Mapa uno o varios vehiculos (la fila de cada vehiculo y los botones "Mostrar todos" / "Ocultar todos").

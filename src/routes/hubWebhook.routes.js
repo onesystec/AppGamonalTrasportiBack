@@ -26,8 +26,8 @@ router.post("/", async (req, res) => {
       return res.status(200).json({ success: true, correo: false, motivo: "error en Express" });
     }
   }
-  // Un aviso del hub = hay cambios en el hub: se vuelve a leer lo suyo (sin esperar a los 15 min). El hub es el maestro; aqui solo se
-  // crean, actualizan y archivan vehiculos segun el hub (ver hubSync.service.js). Sin HUB_SYNC=1 solo se registra, como antes.
+  // Un aviso del hub = hay cambios en el hub: se vuelve a leer el personal (sin esperar a los 15 min). La flota no se toca (ver
+  // hubSync.service.js). Sin HUB_SYNC=1 solo se registra, como antes.
   if (!hubSyncActivo()) return res.status(200).json({ success: true, aplicado: false, motivo: "solo se registra" });
   void sincronizarConHub();
   return res.status(200).json({ success: true, aplicado: true, motivo: "sincronizacion lanzada" });
