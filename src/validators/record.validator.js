@@ -308,3 +308,10 @@ export const reprogramacionPreviaQuerySchema = z.object({
 });
 
 export const confirmarVehiculoAsignacionSchema = z.object({ vehicleId: z.string().uuid().optional() });
+
+// Posicion del celular que acompana (opcional) a la foto del retiro: llega como texto en el formulario.
+export const posicionRetiroSchema = z.object({
+  lat: z.coerce.number().min(-90).max(90),
+  lng: z.coerce.number().min(-180).max(180),
+  accuracy: z.coerce.number().min(0).optional(),
+});

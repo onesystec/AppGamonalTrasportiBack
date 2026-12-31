@@ -1,4 +1,4 @@
-import { riprovaProveDiConsegna } from "./collegamentoInvio.service.js";
+import { riprovaArriviStimati, riprovaProveDiConsegna } from "./collegamentoInvio.service.js";
 import { env } from "../config/env.js";
 import { deleteParadasOlderThan } from "../models/parada.model.js";
 import { cleanupExpiredRecordFiles } from "./recordFile.service.js";
@@ -199,5 +199,6 @@ export const startMemorandumReminders = () => {
 export const startProveDiConsegna = () => {
   if (env.NODE_ENV !== "production") return;
   setInterval(() => void riprovaProveDiConsegna().catch((err) => console.error("[collegamenti] prove di consegna:", err.message)), 5 * 60 * 1000).unref();
+  setInterval(() => void riprovaArriviStimati().catch((err) => console.error("[collegamenti] arrivi stimati:", err.message)), 5 * 60 * 1000).unref();
 };
 

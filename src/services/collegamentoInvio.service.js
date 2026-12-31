@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { targaParaCliente, targasVisiblesDe } from "../utils/visibilidadCliente.js";
 import { lookup } from "node:dns/promises";
+import { Prisma } from "@prisma/client";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_CORREO } from "../constants/sinAsignar.js";
@@ -122,8 +123,14 @@ export const datiAggiornamento = (record, visibles) => ({
 // El Milano N / Roma N con el que Gamonal hace un servicio DHL: la otra app lo usa en lugar del suyo. Sin numero (o si no es DHL) no se manda nada.
 const datoAplicativo = (solicitud, record) => (esDhlRemoto(solicitud) && record.aplicativo ? { aplicativo: record.aplicativo } : {});
 
+// Llegada estimada calculada al confirmar el retiro (ver avisarLlegadaEstimada). Solo mientras el servicio sigue abierto.
+const datoLlegada = (solicitud, record) =>
+  solicitud.llegadaEstimada?.hora && OPEN_STATES.includes(record.estado)
+    ? { arrivoStimato: solicitud.llegadaEstimada.hora, arrivoFonte: solicitud.llegadaEstimada.fuente === "CELULAR" ? "TELEFONO" : "VEICOLO" }
+    : {};
+
 // Campo por campo (Postgres guarda el JSON con otro orden de claves, asi que no sirve comparar el texto).
-export const stessiDati = (a, b) => Boolean(a && b) && a.estado === b.estado && (a.autista ?? null) === (b.autista ?? null) && (a.targa ?? null) === (b.targa ?? null) && (a.aplicativo ?? null) === (b.aplicativo ?? null);
+export const stessiDati = (a, b) => Boolean(a && b) && a.estado === b.estado && (a.autista ?? null) === (b.autista ?? null) && (a.targa ?? null) === (b.targa ?? null) && (a.aplicativo ?? null) === (b.aplicativo ?? null) && (a.arrivoStimato ?? null) === (b.arrivoStimato ?? null);
 
 const INCLUDE_SYNC = {
   collegamento: true,
@@ -197,7 +204,7 @@ export const sincronizza = async ({ solicitudId, recordId }, { forzar = false, e
 
   const collegamento = collegamentoAttivo(solicitud);
   const [record] = await aVistaCliente([solicitud.record], DEL_ULTIMO_TRAMO);
-  const dati = { ...datiAggiornamento(record, await targasVisiblesDe(collegamento.vehiculosCondivisos)), ...datoAplicativo(solicitud, record) };
+  const dati = { ...datiAggiornamento(record, await targasVisiblesDe(collegamento.vehiculosCondivisos)), ...datoAplicativo(solicitud, record), ...datoLlegada(solicitud, record) };
   // Nombre de quien firmo la bolla: va con el aviso de entrega (y se vuelve a mandar con "Reinvia").
   const prueba = dati.estado === "CONSEGNATO" ? await prisma.pruebaEntrega.findUnique({ where: { recordId: solicitud.record.id } }) : null;
   const mandarPrueba = Boolean(prueba && (forzar || !prueba.enviadaAt));
@@ -219,6 +226,34 @@ export const sincronizza = async ({ solicitudId, recordId }, { forzar = false, e
 };
 
 export const sincronizzaSicuro = (ref) => seguro("aggiornamento", sincronizza(ref));
+
+// El chofer confirmo el retiro: si el servicio vino de una app conectada, se calcula la llegada estimada (calcular), se guarda y se manda.
+// Nunca bloquea ni rompe el retiro; si la otra app no responde, queda guardada y se reintenta (ver riprovaArriviStimati).
+export const avisarLlegadaEstimada = (recordId, calcular) =>
+  seguro(
+    "arrivo stimato",
+    (async () => {
+      const solicitud = await buscarVinculada(
+        (idServicio) => ({ where: { recordId: idServicio, recordRemotoId: { not: null }, estado: "ACEPTADA" }, select: { id: true } }),
+        recordId
+      );
+      if (!solicitud) return;
+      const llegadaEstimada = await calcular();
+      if (!llegadaEstimada) return;
+      await prisma.solicitudServicio.update({ where: { id: solicitud.id }, data: { llegadaEstimada } });
+      await sincronizza({ solicitudId: solicitud.id });
+    })()
+  );
+
+// Llegadas estimadas del ultimo dia que la otra app quiza no recibio. Sin cambios pendientes, sincronizza no manda nada.
+export const riprovaArriviStimati = async () => {
+  const solicitudes = await prisma.solicitudServicio.findMany({
+    where: { llegadaEstimada: { not: Prisma.DbNull }, estado: "ACEPTADA", recordRemotoId: { not: null }, updatedAt: { gt: new Date(Date.now() - 86400000) }, record: { estado: { in: OPEN_STATES } } },
+    select: { id: true },
+    take: 50,
+  });
+  for (const s of solicitudes) await sincronizza({ solicitudId: s.id }, { esperas: [] }).catch((err) => console.error("[collegamenti] arrivo stimato:", err.message));
+};
 
 // Pruebas de entrega que la otra app todavia no tiene (estaba dormida o sin red): se reintentan durante una semana.
 export const riprovaProveDiConsegna = async () => {

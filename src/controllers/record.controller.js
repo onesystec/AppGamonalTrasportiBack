@@ -329,6 +329,6 @@ export const rechazarCierre = asyncHandler(async (req, res) => {
 
 // Retiro del paquete con la foto de la bolla (chofer).
 export const confirmarRetiro = asyncHandler(async (req, res) => {
-  const record = await confirmarRetiroForActor(req.user, req.params.id, req.file);
+  const record = await confirmarRetiroForActor(req.user, req.params.id, req.file, req.body);
   res.status(200).json({ success: true, data: { record } });
 });

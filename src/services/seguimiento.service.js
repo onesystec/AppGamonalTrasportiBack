@@ -3,7 +3,7 @@ import { AREA_LABELS } from "../constants/areas.js";
 import { defaultSalidaFor } from "../constants/salidaPorDefecto.js";
 import { findLastRespaldoPing, findRespaldoPings } from "../models/gpsRespaldo.model.js";
 import { getConfig, setConfig } from "../models/permiso.model.js";
-import { findActiveForSeguimiento, findGroupMembers, findProgramadosForSeguimiento, markLlegadaGps } from "../models/seguimiento.model.js";
+import { findActiveForSeguimiento, findForSeguimiento, findGroupMembers, findProgramadosForSeguimiento, markLlegadaGps } from "../models/seguimiento.model.js";
 import { findOfficeUserIdsForArea, findUserLocationById } from "../models/user.model.js";
 import { canAccessAreaKey, recordAreaKey, recordAreaWhere } from "../utils/areaAccess.js";
 import { deriveSpeeds, distanceMeters } from "../utils/stopDetection.js";
@@ -92,7 +92,8 @@ const phoneTrack = async (driverId, fromMs, now) => {
 
 // Posicion del vehiculo y puntos nuevos desde la ultima vez (para detectar llegadas): GPS del vehiculo de Velocity Fleet; si ese
 // no lo tiene, el historial de OneSystec; y si tampoco, el celular del chofer. null = ningun GPS.
-const loadTrack = async (group, pendientes, now) => {
+// posicionCelular: la que la app acaba de mandar (ver estimarLlegada); solo se usa si el vehiculo no reporta.
+const loadTrack = async (group, pendientes, now, posicionCelular = null) => {
   const [first] = group.members;
   const targa = first.vehicle?.targa;
   const state = scanState.get(group.key);
@@ -128,6 +129,11 @@ const loadTrack = async (group, pendientes, now) => {
     } catch {
       // Sin historial (cuenta caida o vehiculo que no esta ahi): se sigue con el celular.
     }
+  }
+
+  if (posicionCelular) {
+    const sample = { at: new Date(now), lat: posicionCelular.lat, lng: posicionCelular.lng, speed: null, ignition: null };
+    return remember({ fuente: "CELULAR", samples: [sample], last: sample });
   }
 
   const phone = await phoneTrack(first.driverId, fromMs, now);
@@ -330,6 +336,32 @@ const computeGroup = async (group, now) => {
   const data = { gps, points, arrivals, geometriaRestante, geometriaPlan, targa, driver, hayPendientes: pendientes.length > 0 };
   liveCache.set(group.key, { at: now, data });
   return data;
+};
+
+// Llegada estimada de UN servicio en este momento (al confirmar el retiro, para avisar a la app conectada): GPS del vehiculo y, si no
+// reporta, el celular. Sin ningun GPS devuelve null: no se manda una hora inventada. No toca la cache del seguimiento en vivo.
+export const estimarLlegada = async (recordId, { posicionCelular = null, now = Date.now() } = {}) => {
+  const record = await findForSeguimiento(recordId);
+  if (!record) return null;
+  const members = record.compactadoId ? await findGroupMembers([record.compactadoId]) : [record];
+  const key = `estimacion:${recordId}`;
+  const group = { key, members };
+  const pendientes = members.filter(isPending);
+  const points = buildPoints(pendientes);
+  if (!points.some((p) => p.recordId === recordId)) return null;
+
+  scanState.delete(key);
+  const track = await loadTrack(group, pendientes, now, posicionCelular);
+  scanState.delete(key);
+  if (!track) return null;
+
+  const origin = { lat: track.last.lat, lng: track.last.lng };
+  const via = pasosPendientes(pendientes, origin, points);
+  const route = mergePasoLegs(await calculateRoute([origin, ...via, ...points]), via);
+  const minutes = route && cumulativeMinutes(route.tramos, points).get(recordId);
+  if (minutes == null) return null;
+  const elapsedMin = track.fuente === "CELULAR" ? Math.max(0, (now - new Date(track.last.at).getTime()) / MIN_MS) : 0;
+  return { hora: new Date(now + Math.max(1, minutes - elapsedMin) * MIN_MS).toISOString(), fuente: track.fuente };
 };
 
 // ---- listado ---------------------------------------------------------------------------------------------------

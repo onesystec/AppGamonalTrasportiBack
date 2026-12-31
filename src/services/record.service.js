@@ -59,7 +59,9 @@ import { chunk, EXPORT_CHUNK_SIZE } from "../utils/chunk.js";
 import { buildLocalDateRange } from "../utils/dateRange.js";
 import { romeDay, romeLocalToDate } from "../utils/romeTime.js";
 import { deleteSolicitudesOfRecord } from "./solicitud.service.js";
-import { sincronizzaAperti, sincronizzaSicuro } from "./collegamentoInvio.service.js";
+import { avisarLlegadaEstimada, sincronizzaAperti, sincronizzaSicuro } from "./collegamentoInvio.service.js";
+import { estimarLlegada } from "./seguimiento.service.js";
+import { posicionRetiroSchema } from "../validators/record.validator.js";
 import { reabrirAvisos } from "./relevoCliente.service.js";
 import { codigoDesdeShipment } from "./codigoDhl.service.js";
 import { registrarCambiosOficina } from "./cambiosCliente.service.js";
@@ -971,7 +973,17 @@ export const listRecordsSummaryForActor = async (actor, dateRange) => {
 
 // El chofer confirma que ya tiene el paquete: la foto de la bolla de retiro es obligatoria y va en la misma peticion. El servicio
 // pasa a "En camino" (no a "Retirado", que el sistema trata como servicio terminado).
-export const confirmarRetiroForActor = async (actor, id, file) => {
+// La posicion del celular que la app manda con el retiro, solo si el chofer autorizo el GPS de respaldo. Sirve para la llegada estimada
+// cuando el GPS del vehiculo no reporta; no se guarda.
+const MAX_PRECISION_RETIRO_M = 500;
+export const posicionDeRetiro = (actor, body) => {
+  if (!env.GPS_RESPALDO_ENABLED || !actor.gpsRespaldoPermitido) return null;
+  const leida = posicionRetiroSchema.safeParse(body ?? {});
+  if (!leida.success || (leida.data.accuracy ?? 0) > MAX_PRECISION_RETIRO_M) return null;
+  return { lat: leida.data.lat, lng: leida.data.lng };
+};
+
+export const confirmarRetiroForActor = async (actor, id, file, body) => {
   if (!file) throw new AppError("La foto de la bolla de retiro es obligatoria", 400);
   const record = await findRecordById(id);
   if (!record) throw new AppError("Registro no encontrado", 404);
@@ -986,8 +998,13 @@ export const confirmarRetiroForActor = async (actor, id, file) => {
   await updateRecordById(id, { retiroConfirmadoAt: ahora, ...(record.retiroPaqueteAt ? {} : { retiroPaqueteAt: ahora }), ...salida });
   if (salida.fechaRetiro) void rematchAssignmentsForVehicle(record.vehicleId);
   // Desde SOLO_ENTREGADO_DESDE la foto del retiro deja el servicio "Retirado"; antes pasaba a "En camino".
-  if (record.estado === "IN_SOSPESO") return updateRecordForActor(actor, id, { estado: soloEntregado(record.fechaServicio) ? "RITIRATO" : "IN_CONSEGNA" });
-  return getRecordByIdForActor(actor, id);
+  const actualizado =
+    record.estado === "IN_SOSPESO"
+      ? await updateRecordForActor(actor, id, { estado: soloEntregado(record.fechaServicio) ? "RITIRATO" : "IN_CONSEGNA" })
+      : await getRecordByIdForActor(actor, id);
+  const posicionCelular = posicionDeRetiro(actor, body);
+  void avisarLlegadaEstimada(id, () => estimarLlegada(id, { posicionCelular }));
+  return actualizado;
 };
 
 export const getRecordByIdForActor = async (actor, id) => {

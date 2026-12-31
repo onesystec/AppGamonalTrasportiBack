@@ -1638,6 +1638,9 @@ model SolicitudServicio {
   // Extra Piazza: Milano o Roma (sale de su lugar de espera). null = Milano (solicitudes anteriores y las del cliente). Pasa al servicio al aceptarla.
   zona           ExtrasPiazzaZona?
 
+  // Llegada estimada calculada cuando el chofer confirma el retiro, para la app conectada (App Piazza): { hora (ISO), fuente: VEHICULO | CELULAR }.
+  llegadaEstimada Json?
+
   estado        SolicitudEstado @default(PENDIENTE)
   motivoRechazo String?
   revisadoPorId String?
