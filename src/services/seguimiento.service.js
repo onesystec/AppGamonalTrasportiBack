@@ -244,9 +244,7 @@ const buildPoints = (pendientes) => {
 
 // Llegada (minutos desde ahora) a la parada final de cada servicio, sumando el trayecto de cada tramo y el tiempo que se
 // queda en cada parada.
-const cumulativeMinutes = (tramos, points) => {
-  const factor = env.ESTIMATE_TRAFFIC_FACTOR;
-  const dwell = env.ESTIMATE_STOP_MIN;
+const cumulativeMinutes = (tramos, points, { factor = env.ESTIMATE_TRAFFIC_FACTOR, dwell = env.ESTIMATE_STOP_MIN } = {}) => {
   const byRecord = new Map();
   let t = 0;
   points.forEach((point, index) => {
@@ -358,7 +356,8 @@ export const estimarLlegada = async (recordId, { posicionCelular = null, now = D
   const origin = { lat: track.last.lat, lng: track.last.lng };
   const via = pasosPendientes(pendientes, origin, points);
   const route = mergePasoLegs(await calculateRoute([origin, ...via, ...points]), via);
-  const minutes = route && cumulativeMinutes(route.tramos, points).get(recordId);
+  // A la app conectada va solo el tiempo de la ruta: sin recargo por trafico ni minutos por parada.
+  const minutes = route && cumulativeMinutes(route.tramos, points, { factor: 1, dwell: 0 }).get(recordId);
   if (minutes == null) return null;
   const elapsedMin = track.fuente === "CELULAR" ? Math.max(0, (now - new Date(track.last.at).getTime()) / MIN_MS) : 0;
   return { hora: new Date(now + Math.max(1, minutes - elapsedMin) * MIN_MS).toISOString(), fuente: track.fuente };

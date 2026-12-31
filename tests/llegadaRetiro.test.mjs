@@ -8,7 +8,7 @@ Object.assign(process.env, {
   RESET_PASSWORD_URL: "http://localhost:5173/reset", RESEND_API_KEY: "x", RESEND_FROM_EMAIL: "x@x.io", R2_ACCOUNT_ID: "x", R2_ACCESS_KEY_ID: "x",
   R2_SECRET_ACCESS_KEY: "x", R2_BUCKET_NAME: "x", GOOGLE_MAPS_API_KEY: "x", COLLEGAMENTI_ENCRYPTION_KEY: "0123456789abcdef".repeat(4),
   OSRM_BASE_URL: "http://osrm.test", ONESYSTEC_BASE_URL: "http://gps.test", ONESYSTEC_API_KEY: "clave-de-prueba", VELOCITY_FLEET_REFRESH_TOKEN: "",
-  ESTIMATE_TRAFFIC_FACTOR: "1", ESTIMATE_STOP_MIN: "0", GPS_RESPALDO_ENABLED: "true", PHONE_LOCATION_ENABLED: "false",
+  ESTIMATE_TRAFFIC_FACTOR: "1.15", ESTIMATE_STOP_MIN: "10", GPS_RESPALDO_ENABLED: "true", PHONE_LOCATION_ENABLED: "false",
 });
 
 const { prisma } = await import("../src/config/prisma.js");
@@ -20,6 +20,7 @@ const { posicionDeRetiro } = await import("../src/services/record.service.js");
 const AHORA = Date.now();
 let gpsVehiculo; // posiciones de OneSystec
 let origenes; // desde donde se pidio cada ruta
+let tramos; // tramos que devuelve el calculo de rutas
 let avisos; // cuerpos enviados a la otra app
 let solicitud;
 
@@ -30,7 +31,7 @@ globalThis.fetch = async (url, opciones) => {
   if (u.startsWith("http://gps.test/vehicles")) return json([{ id: "os1", plate: "AA111AA" }]);
   if (u.startsWith("http://osrm.test")) {
     origenes.push(new URL(u).pathname.split("/").at(-1).split(";")[0]);
-    return json({ code: "Ok", routes: [{ distance: 50000, duration: 3600, geometry: { type: "LineString", coordinates: [] }, legs: [{ distance: 50000, duration: 3600 }] }] });
+    return json({ code: "Ok", routes: [{ distance: 50000, duration: 3600, geometry: { type: "LineString", coordinates: [] }, legs: tramos }] });
   }
   if (u.startsWith("https://piazza.example")) {
     avisos.push(JSON.parse(opciones.body));
@@ -62,6 +63,7 @@ const conGpsDeVehiculo = () => [{ id: "p1", ts: new Date(AHORA - 60000).toISOStr
 beforeEach(() => {
   gpsVehiculo = [];
   origenes = [];
+  tramos = [{ distance: 50000, duration: 3600 }];
   avisos = [];
   solicitud = { id: "s1", recordId: "r1", recordRemotoId: "remoto-1", collegamentoId: "c1", ultimoEnviado: null, llegadaEstimada: null };
 });
@@ -83,6 +85,15 @@ describe("llegada estimada al retirar", () => {
   test("sin ningun GPS no se inventa una hora", async () => {
     assert.equal(await estimarLlegada("r1", { now: AHORA }), null);
     assert.deepEqual(origenes, []);
+  });
+
+  test("es solo el tiempo de la ruta: sin recargo por trafico ni minutos por parada", async () => {
+    const paradas = servicio.stops;
+    servicio.stops = [...paradas, { orden: 2, direccion: "Via Milano 2", lat: 45.7, lng: 9.4 }];
+    tramos = [{ distance: 25000, duration: 1800 }, { distance: 25000, duration: 1800 }];
+    const llegada = await estimarLlegada("r1", { posicionCelular: CELULAR, now: AHORA });
+    servicio.stops = paradas;
+    assert.equal(llegada.hora, new Date(AHORA + 3600000).toISOString());
   });
 
   test("llega a la app conectada con su fuente", async () => {
