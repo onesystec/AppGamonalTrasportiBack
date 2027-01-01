@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { SIN_ASIGNAR_CORREO, SIN_ASIGNAR_TARGA } from "../constants/sinAsignar.js";
+import { ESTADOS_CORTADOS } from "../utils/kmReclamo.js";
+import { abrirReclamoSiCorresponde, cerrarReclamo } from "./kmReclamoApertura.service.js";
 import { esAortic } from "../utils/aortic.js";
 import { exigeBollaEntrega, faltaRetiro, salidaAlConfirmar } from "../utils/retiro.js";
 import {
@@ -313,6 +315,9 @@ const toReprogramado = (record) =>
     ? { at: record.reprogramadoAt, ...(record.reprogramacion ?? {}) }
     : null;
 
+// Km reclamados por el chofer en un servicio cortado y su revision (ver kmReclamo.service.js). Sin importes.
+const toReclamoKm = (record) => (record.kmReclamoEstado ? { ...(record.kmReclamo ?? {}), estado: record.kmReclamoEstado } : null);
+
 // Anulacion con km (ver anulacion.service.js): el servicio se anulo despues de que el chofer manejo y se factura/paga por esos km.
 const toAnulado = (record) => (record.anuladoAt ? { at: record.anuladoAt, ...(record.anulacion ?? {}) } : null);
 
@@ -526,6 +531,7 @@ const toFullResponse = (record) => {
     traspasoHora: record.traspasoHora ?? null,
     reprogramado: toReprogramado(record),
     anulado: toAnulado(record),
+    reclamoKm: toReclamoKm(record),
     aortic: Boolean(record.aortic),
     // En un viaje compacto el dato vive en el primer servicio: los demas lo muestran tambien.
     kmPago: record.kmPago ?? record.compactadoMembers?.[0]?.kmPago ?? null,
@@ -632,6 +638,7 @@ const toChoferResponse = (record) => ({
   retiroPendiente: faltaRetiro(record),
   reprogramado: record.reprogramadoAt ? { at: record.reprogramadoAt } : null,
   anulado: record.anuladoAt ? { at: record.anuladoAt } : null,
+  reclamoKm: toReclamoKm(record),
   reprogramadoDe: record.reprogramadoDe ? { recordId: record.reprogramadoDe.id, codigo: record.reprogramadoDe.codigo } : null,
   mancatos: toMancatosSummary(record.mancatos),
   faltantes: faltantesOf(record),
@@ -1339,6 +1346,11 @@ export const updateRecordForActor = async (actor, id, data, { confirmarVehiculo 
     ? await guardarAsignacionChofer(record, payload)
     : await updateRecordById(id, payload);
   if (viaje.estadoViaje) await setGroupOpenEstado(record.compactadoId, viaje.estadoViaje);
+  // Anulado o reprogramado a mano con el servicio ya empezado: el chofer declara sus km (cuentan al aprobarlos). Y al reves, se retira el pedido.
+  const cortado = ESTADOS_CORTADOS.includes(updated.estado);
+  const estabaCortado = ESTADOS_CORTADOS.includes(record.estado);
+  if (cortado && !estabaCortado) await abrirReclamoSiCorresponde(record, { tipo: updated.estado === "ANNULLATO" ? "ANULADO" : "REPROGRAMADO", origen: "OFICINA" });
+  if (!cortado && estabaCortado) await cerrarReclamo(id);
   if (confirmarVehiculo) {
     await anotarVehiculo({ recordId: id, evento: EVENTOS_VEHICULO.RETIRO, vehiculo: vehiculoAceptado, driver: actor });
   } else if (!isPrivileged(actor) && payload.estado === "CONSEGNATO" && record.estado !== "CONSEGNATO") {

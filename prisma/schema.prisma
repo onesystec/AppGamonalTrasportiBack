@@ -564,6 +564,14 @@ model Client {
 // Estado de las horas de un servicio: el chofer las envia (PENDIENTE), el responsable las
 // aprueba (APROBADAS) o las devuelve con una nota (DEVUELTAS) para que el chofer las corrija.
 // Sin estado = el chofer todavia no cargo horas.
+// Km reclamados por un servicio anulado o reprogramado ya empezado (ver services/kmReclamo.service.js).
+enum KmReclamoEstado {
+  POR_DECLARAR
+  POR_APROBAR
+  APROBADO
+  RECHAZADO
+}
+
 enum HorasEstado {
   PENDIENTE
   APROBADAS
@@ -794,6 +802,11 @@ model Record {
   anuladoAt        DateTime?
   anulacion        Json?
 
+  // Km que el chofer reclama por un servicio anulado o reprogramado despues de empezado. Mientras no esten APROBADOS no cuentan
+  // para el pago ni para las horas. kmReclamo = { tipo, origen, creadoAt, plazoAt, kmPlanificados, declarado, comparacion, resolucion }.
+  kmReclamoEstado  KmReclamoEstado?
+  kmReclamo        Json?
+
   // Km a pagar al chofer fijados por la oficina (ver kmPago.service.js): { km, nota, porId, at }. Manda sobre el circuito y los km
   // reales cuando el recorrido que hizo el chofer no coincide con lo planificado (desvios, esperas, anulaciones). En un viaje compacto
   // va en el primer servicio del viaje.
@@ -814,6 +827,7 @@ model Record {
   @@index([fechaServicio])
   @@index([driverId])
   @@index([horasEstado])
+  @@index([kmReclamoEstado])
   @@index([servicioOrigenId])
   @@index([compactadoId])
   @@index([reprogramadoDeId])

@@ -548,16 +548,21 @@ export const releaseCombustiblesOfRecord = (recordId) =>
 
 // Servicios con horas esperando revision (o devueltas), para la pantalla de aprobacion.
 // El detalle pesado (stops, geometria de la ruta) no hace falta aca.
+// Lo que tiene km por declarar o aprobar se revisa en la pestaña "Km", no en la de horas.
+const SIN_RECLAMO_PENDIENTE = { OR: [{ kmReclamoEstado: null }, { kmReclamoEstado: "APROBADO" }] };
+// El filtro por area del actor tambien viene como AND: se suman, no se pisan.
+const sinReclamoPendiente = (filtro) => ({ ...(filtro ?? {}), AND: [...(filtro?.AND ?? []), SIN_RECLAMO_PENDIENTE] });
+
 export const findRecordsByHorasEstado = ({ estados, spedizzioneFilter, driverId } = {}) =>
   prisma.record.findMany({
     where: {
       horasEstado: { in: estados },
       ...(driverId ? { driverId } : {}),
-      ...(spedizzioneFilter ?? {}),
+      ...sinReclamoPendiente(spedizzioneFilter),
     },
     select: RECORD_SELECT_LIST,
     orderBy: [{ horasEnviadasAt: "asc" }, { fechaServicio: "asc" }],
   });
 
 export const countRecordsByHorasEstado = ({ estado, spedizzioneFilter }) =>
-  prisma.record.count({ where: { horasEstado: estado, ...(spedizzioneFilter ?? {}) } });
+  prisma.record.count({ where: { horasEstado: estado, ...sinReclamoPendiente(spedizzioneFilter) } });

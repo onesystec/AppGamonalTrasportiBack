@@ -18,6 +18,7 @@ import { romeHHMM, romeDay, romeWeekdayShort } from "../utils/romeTime.js";
 import { computeShiftHours, isDayTime, splitDayNightMinutes } from "../utils/workHours.js";
 import { kmFacturables } from "../utils/kmFacturables.js";
 import { cortadoConKm } from "../utils/workedRecords.js";
+import { CERO_KM_DESDE, reclamoSinAprobar } from "../utils/kmReclamo.js";
 import { withEffectiveTolls } from "../utils/tollCost.js";
 import { attachPeajesEstimados } from "./peajesEstimados.service.js";
 import { getMancatoStatsForActor } from "./mancato.service.js";
@@ -178,6 +179,10 @@ export const computeServicePay = (record, { kmViaje = null, viajeMin = 0, viajeS
       // lugar de espera). Queda en 0, marcado para revisar, hasta que el circuito del viaje se calcule.
       km = 0;
       kmFuente = "VIAJE_SIN_CIRCUITO";
+    } else if (cortadoConKm(record) && !(kmFacturables(record) > 0) && new Date(record.reprogramadoAt ?? record.anuladoAt) >= CERO_KM_DESDE) {
+      // Cortado sin km (por ejemplo solo se aprobo la espera): no se paga la ruta guardada, que no se hizo.
+      km = 0;
+      kmFuente = "SIN_DATO";
     } else if (!kmPlanificado && numberOr0(record.kilometrosReales) > 0) {
       km = record.kilometrosReales;
       kmFuente = "REAL";
@@ -269,9 +274,10 @@ export const computePayIfApproved = (record) =>
 
 // Un servicio reprogramado por la oficina (reprogramadoAt) o anulado con km (anuladoAt) se paga por lo que el chofer hizo hasta ahi.
 const isPayable = (record) =>
-  cuentaComoHecho(record) ||
-  (record.estado === "RISCHEDULATO" && Boolean(record.reprogramadoAt)) ||
-  (record.estado === "ANNULLATO" && Boolean(record.anuladoAt));
+  !reclamoSinAprobar(record) &&
+  (cuentaComoHecho(record) ||
+    (record.estado === "RISCHEDULATO" && Boolean(record.reprogramadoAt)) ||
+    (record.estado === "ANNULLATO" && Boolean(record.anuladoAt)));
 
 // ---------------------------------------------------------------- viajes compactados
 // Varios servicios de un chofer en un solo viaje se pagan UNA vez, como un solo servicio: el principal (el de

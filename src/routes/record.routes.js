@@ -23,6 +23,7 @@ import {
   circuitoMapa,
   deshacerReprogramacion,
   reprogramacionKmGps,
+  anotarKmReprogramado,
   reprogramacionPrevia,
   reprogramar,
   anular,
@@ -169,6 +170,8 @@ router.post("/:id/reprogramar", authorize("OWNER", "ADMIN"), validate(idParamSch
 router.put("/:id/km-pago", authorize("OWNER", "ADMIN"), validate(idParamSchema, "params"), validate(kmPagoSchema), fijarKmPago);
 // Anular un servicio anotando los km que el chofer hizo antes (solo Admin/Responsable). Con 0 km queda anulado sin pago.
 router.post("/:id/anular", authorize("OWNER", "ADMIN"), validate(idParamSchema, "params"), validate(anularSchema), anular);
+// Km de un servicio que ya esta reprogramado (anotarlos o corregirlos).
+router.post("/:id/reprogramacion/km", authorize("OWNER", "ADMIN"), validate(idParamSchema, "params"), validate(anularSchema), anotarKmReprogramado);
 router.post("/:id/reprogramacion/deshacer", authorize("OWNER", "ADMIN"), validate(idParamSchema, "params"), deshacerReprogramacion);
 
 // Los switches de peajes y carburante del chofer: liviano a proposito (no sincroniza con AppSheet ni reasigna

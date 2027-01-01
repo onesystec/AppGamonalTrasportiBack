@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { abrirReclamoSiCorresponde, cerrarReclamo, fotoPrevia } from "./kmReclamoApertura.service.js";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/AppError.js";
@@ -337,7 +338,9 @@ export const reconciliarAnuladosConectados = async () => {
   for (const h of hitos) if (!ultimo.has(h.solicitudId)) ultimo.set(h.solicitudId, h.campo);
   const anulados = filas.filter((f) => ultimo.get(f.id) === "app_annullata").map((f) => f.recordId);
   if (anulados.length === 0) return 0;
+  const previos = await fotoPrevia(anulados);
   const { count } = await prisma.record.updateMany({ where: { id: { in: anulados }, estado: "IN_SOSPESO" }, data: { estado: "ANNULLATO" } });
+  for (const previo of previos) if (previo.estado === "IN_SOSPESO") await abrirReclamoSiCorresponde(previo, { tipo: "ANULADO", origen: "APP" });
   if (count > 0) console.log(`[collegamenti] ${count} servicio(s) anulados por la app conectada pasaron a Anulado`);
   if (count > 0) await recalcularViajes(anulados);
   return count;
@@ -417,6 +420,7 @@ export const riceviServizio = async (riga, s) => {
         const ultimo = await prisma.cambioServicio.findFirst({ where: { solicitudId: esistente.id, campo: { in: ["app_annullata", "app_ricevuto"] } }, orderBy: { createdAt: "desc" }, select: { campo: true } });
         if (ultimo?.campo === "app_annullata") {
           const { count } = await prisma.record.updateMany({ where: { id: esistente.record.id, estado: "ANNULLATO" }, data: { estado: "IN_SOSPESO" } });
+          if (count > 0) await cerrarReclamo(esistente.record.id);
           if (count > 0) void recalcularViajes([esistente.record.id]);
           if (count > 0) await registraHito(riga, esistente.id, esistente.record.id, "app_ricevuto", `Reasignado por ${riga.remotoNome}: el servicio se reabrió`);
         }
@@ -486,6 +490,7 @@ export const riceviAnnullo = async (riga, recordRemotoId, { motivo } = {}) => {
       select: { id: true, codigo: true, shipment: true, spedizzione: true, extrasPiazzaZona: true, estado: true, driverId: true, driver: { select: { correoElectronico: true } } },
     });
     if (record && record.estado !== "ANNULLATO") {
+      const [previo] = await fotoPrevia([record.id]);
       const { count } = await prisma.record.updateMany({
         where: { id: record.id, estado: eliminato ? { not: "ANNULLATO" } : "IN_SOSPESO" },
         data: { estado: "ANNULLATO" },
@@ -493,6 +498,7 @@ export const riceviAnnullo = async (riga, recordRemotoId, { motivo } = {}) => {
       if (eliminato && count === 0) return { ok: true };
       const anulado = count > 0;
       if (anulado) void recalcularViajes([record.id]);
+      if (anulado && previo) await abrirReclamoSiCorresponde(previo, { tipo: "ANULADO", origen: "APP" });
       const quien = `Anulado por ${riga.remotoNome}${motivo ? `: ${motivo}` : ""}`;
       await registraCambi({
         riga,

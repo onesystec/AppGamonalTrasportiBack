@@ -29,6 +29,7 @@ import { aprobarCierreForActor, rechazarCierreForActor, solicitarCierreForActor 
 import { getCircuitMapData } from "../services/rutaEstimada.service.js";
 import { exportFullRecordsForActor } from "../services/recordExport.service.js";
 import {
+  anotarKmReprogramadoForActor,
   deshacerReprogramacionForActor,
   gpsKmForRecordForActor,
   previewReprogramacionForActor,
@@ -289,6 +290,11 @@ export const fijarKmPago = asyncHandler(async (req, res) => {
 
 export const anular = asyncHandler(async (req, res) => {
   const record = await anularRecordForActor(req.user, req.params.id, req.body);
+  res.status(200).json({ success: true, data: { record } });
+});
+
+export const anotarKmReprogramado = asyncHandler(async (req, res) => {
+  const record = await anotarKmReprogramadoForActor(req.user, req.params.id, req.body);
   res.status(200).json({ success: true, data: { record } });
 });
 

@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { findRecordById } from "../models/record.model.js";
 import { findVehicleById } from "../models/vehicle.model.js";
@@ -7,11 +8,12 @@ import { AppError } from "../utils/AppError.js";
 import { assertAccess, assertDriverActivo, estadoAceptacionInicial, toResponse } from "./record.service.js";
 import { attachFaltantes } from "./faltantes.service.js";
 import { rematchAssignmentsForVehicle } from "./assignmentRematch.service.js";
-import { ensureCircuitSafe, planTiming } from "./rutaEstimada.service.js";
+import { ensureCircuitSafe, planTiming, recalcularViajes } from "./rutaEstimada.service.js";
 import { precioKmAutomatico } from "./tarifas.service.js";
 import { findOnesystecVehicleIdByPlate, getVehicleDrivingStyle, isOnesystecConfigured } from "./onesystec.service.js";
 import { sendPushToUserIds } from "./pushNotification.service.js";
 import { sincronizzaSicuro } from "./collegamentoInvio.service.js";
+import { abrirReclamoSiCorresponde, cerrarReclamo } from "./kmReclamoApertura.service.js";
 
 // Reprogramacion de un servicio (solo Admin y Responsable). El servicio original queda "Reprogramado" con los km que el chofer
 // hizo hasta ahi (se facturan y se pagan) y se crea uno nuevo, igual al original: mismas paradas ya ubicadas en el mapa y mismo
@@ -154,9 +156,12 @@ export const previewReprogramacionForActor = async (actor, id, { eta = null, sal
 const PHONE_ROAD_FACTOR = 1.2; // las posiciones del celular van en linea recta entre pings: se compensa un poco
 export const gpsKmForRecordForActor = async (actor, id) => {
   const record = await loadForActor(actor, id);
-  const from = (record.fechaRetiro ?? record.fechaServicio).getTime();
-  const to = Date.now();
-  if (to <= from) return { km: null, fuente: null };
+  return kmGpsEntre(record, (record.fechaRetiro ?? record.fechaServicio).getTime(), Date.now());
+};
+
+// Km del vehiculo del servicio (o, sin GPS, del celular del chofer) entre dos instantes (ms).
+export const kmGpsEntre = async (record, from, to) => {
+  if (!(to > from)) return { km: null, fuente: null };
 
   if (isOnesystecConfigured() && record.vehicle?.targa) {
     try {
@@ -187,7 +192,8 @@ const notify = (userIds, title, body, recordId) =>
   // Best-effort: un fallo de push nunca debe romper la reprogramacion.
   sendPushToUserIds(userIds, { title, body, data: { type: "reprogramacion", recordId } }).catch(() => {});
 
-export const reprogramarRecordForActor = async (actor, id, body) => {
+// sinReclamo: viene de un pedido del chofer, que ya trae sus km (ver cierreChofer.service.js).
+export const reprogramarRecordForActor = async (actor, id, body, { sinReclamo = false } = {}) => {
   const record = await loadForActor(actor, id);
   const kmPlanificados = kmFacturables(record);
   const mult = kmMultiplier(record);
@@ -298,13 +304,16 @@ export const reprogramarRecordForActor = async (actor, id, body) => {
           nuevoVehiculoId,
           porId: actor.id,
         },
-        comentarios: [record.comentarios, `Reprogramado como ${codigo}${motivoTexto ? ` (${motivoTexto})` : ""}: el chofer hizo ${kmHechos} km.`]
+        comentarios: [record.comentarios, `Reprogramado como ${codigo}${motivoTexto ? ` (${motivoTexto})` : ""}${kmHechos > 0 ? `: el chofer hizo ${kmHechos} km` : ""}.`]
           .filter(Boolean)
           .join("\n"),
       },
     });
     return [created, updated];
   });
+
+  // Sin km anotados por la oficina, los declara el chofer y se aprueban antes de contar.
+  if (!(kmHechos > 0) && !sinReclamo) await abrirReclamoSiCorresponde(record, { tipo: "REPROGRAMADO", origen: "OFICINA" });
 
   // Sin circuito para copiar (el servicio todavia no lo tenia): se calcula en segundo plano con las paradas ya ubicadas.
   if (!nuevo.circuito) void ensureCircuitSafe(nuevo.id);
@@ -324,6 +333,84 @@ export const reprogramarRecordForActor = async (actor, id, body) => {
   const [full, fullOriginal] = await Promise.all([findRecordById(nuevo.id), findRecordById(original.id)]);
   await attachFaltantes([full, fullOriginal]);
   return { original: toResponse(fullOriginal, actor), nuevo: toResponse(full, actor) };
+};
+
+const MAX_KM = 5000;
+const NOTA_KM = "Km anotados por la oficina";
+
+// Km de un servicio que ya esta "Reprogramado": la oficina los anota o los corrige sin cambiarle el estado ni crear otro servicio
+// (para los que quedaron sin km). Cuentan directo, en el mes de la fecha del servicio. 0 solo deshace lo anotado por aca en un
+// servicio que no se reprogramo desde el sistema.
+export const anotarKmReprogramadoForActor = async (actor, id, { kmRecorridos = 0, soloIda = false, nota = null }) => {
+  assertOffice(actor);
+  const record = await findRecordById(id);
+  if (!record) throw new AppError("Registro no encontrado", 404);
+  assertAccess(actor, record);
+  if (record.estado !== "RISCHEDULATO") throw new AppError("Solo se anotan aca los km de un servicio reprogramado", 409);
+  if (record.servicioOrigenId || record.continuaciones?.length) {
+    throw new AppError("Este servicio tiene un traspaso entre choferes: por ahora no se pueden anotar km", 409);
+  }
+  if (record.kmReclamoEstado === "POR_APROBAR") {
+    throw new AppError("El chofer ya declaro sus km en este servicio: revisalos en Finanzas > Km", 409);
+  }
+
+  const kmIngresados = round1(Number(kmRecorridos) || 0);
+  const km = round1(kmIngresados * (soloIda ? 2 : 1));
+  if (km < 0 || km > MAX_KM) throw new AppError(`Los km recorridos tienen que estar entre 0 y ${MAX_KM}`, 400, { kmRecorridos: [`Entre 0 y ${MAX_KM} km`] });
+
+  const previo = record.reprogramacion ?? {};
+  // Sin reprogramadoAt nunca se anotaron km: el servicio no paso por "Reprogramar".
+  const anotadoAca = !record.reprogramadoAt || Boolean(previo.anotadoEnOficina);
+  if (!(km > 0) && !(anotadoAca && record.reprogramadoAt)) {
+    throw new AppError("Indica los km recorridos (mas de 0)", 400, { kmRecorridos: ["Tiene que ser mas de 0"] });
+  }
+
+  const now = new Date();
+  const textoNota = typeof nota === "string" && nota.trim() ? nota.trim().slice(0, 300) : null;
+  const comentarios = (record.comentarios ?? "").split("\n").filter((line) => line && !line.startsWith(NOTA_KM));
+
+  let data;
+  if (km > 0) {
+    data = {
+      kilometros: round2(km / kmMultiplier(record)),
+      // Se fecha con el dia del servicio, que es cuando se manejo.
+      reprogramadoAt: record.reprogramadoAt ?? record.fechaServicio,
+      reprogramacion: {
+        ...previo,
+        kmPlanificados: record.reprogramadoAt ? previo.kmPlanificados ?? null : kmFacturables(record),
+        kmHechos: km,
+        kmIngresados,
+        soloIda: Boolean(soloIda),
+        nota: textoNota,
+        ...(anotadoAca ? { anotadoEnOficina: true, kilometrosOriginales: record.reprogramadoAt ? previo.kilometrosOriginales ?? null : record.kilometros ?? null } : {}),
+        anotadoPorId: actor.id,
+        anotadoAt: now.toISOString(),
+      },
+      comentarios: [...comentarios, `${NOTA_KM}: el chofer hizo ${km} km.${textoNota ? ` ${textoNota}` : ""}`].join("\n"),
+    };
+  } else {
+    data = {
+      kilometros: previo.kilometrosOriginales ?? null,
+      reprogramadoAt: null,
+      reprogramacion: Prisma.DbNull,
+      comentarios: comentarios.join("\n") || null,
+    };
+  }
+
+  // Lo que anota la oficina cuenta directo y el pedido al chofer queda resuelto.
+  if (record.kmReclamoEstado && (km > 0 || record.kmReclamoEstado === "APROBADO")) {
+    data.kmReclamoEstado = km > 0 ? "APROBADO" : "RECHAZADO";
+    data.kmReclamo = { ...(record.kmReclamo ?? {}), resolucion: { decision: "OFICINA", km, motivo: textoNota, porId: actor.id, at: now.toISOString() } };
+  }
+
+  await prisma.record.update({ where: { id }, data, select: { id: true } });
+  void recalcularViajes([id]);
+  // Cambia si el servicio cuenta como trabajado: los peajes que le tocan se revisan en segundo plano.
+  void rematchAssignmentsForVehicle(record.vehicleId);
+
+  const full = await findRecordById(id);
+  await attachFaltantes([full]);
+  return toResponse(full, actor);
 };
 
 // Deshace una reprogramacion cuando el servicio nuevo todavia no se toco (sigue en espera, sin horas, archivos ni peajes):
@@ -363,6 +450,7 @@ export const deshacerReprogramacionForActor = async (actor, id) => {
       },
     });
   });
+  await cerrarReclamo(original.id);
   void rematchAssignmentsForVehicle(original.vehicleId);
   void sincronizzaSicuro({ recordId: id });
   const fresh = await findRecordById(id);

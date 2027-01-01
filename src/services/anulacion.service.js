@@ -9,6 +9,7 @@ import { attachFaltantes } from "./faltantes.service.js";
 import { rematchAssignmentsForVehicle } from "./assignmentRematch.service.js";
 import { sincronizzaSicuro } from "./collegamentoInvio.service.js";
 import { recalcularViajes } from "./rutaEstimada.service.js";
+import { abrirReclamoSiCorresponde } from "./kmReclamoApertura.service.js";
 
 // Anulacion de un servicio (solo Admin y Responsable). Si el chofer ya habia manejado antes de que se anulara, la oficina anota los
 // km totales que hizo: el servicio queda "Anulado" pero esos km pasan a ser los del servicio (se facturan y se pagan, igual que en una
@@ -23,7 +24,8 @@ const assertOffice = (actor) => {
   if (actor.cargo !== "OWNER" && actor.cargo !== "ADMIN") throw new AppError("Solo Admin y Responsables pueden anotar los km de una anulacion", 403);
 };
 
-export const anularRecordForActor = async (actor, id, { kmRecorridos = 0, soloIda = false, nota = null }) => {
+// sinReclamo: la anulacion viene de un pedido del chofer, que ya trae sus km (ver cierreChofer.service.js).
+export const anularRecordForActor = async (actor, id, { kmRecorridos = 0, soloIda = false, nota = null }, { sinReclamo = false } = {}) => {
   assertOffice(actor);
   const record = await findRecordById(id);
   if (!record) throw new AppError("Registro no encontrado", 404);
@@ -40,6 +42,10 @@ export const anularRecordForActor = async (actor, id, { kmRecorridos = 0, soloId
   if (km < 0 || km > MAX_KM) throw new AppError(`Los km recorridos tienen que estar entre 0 y ${MAX_KM}`, 400, { kmRecorridos: [`Entre 0 y ${MAX_KM} km`] });
   if (km > 0 && (record.servicioOrigenId || record.continuaciones?.length)) {
     throw new AppError("Este servicio tiene un traspaso entre choferes: por ahora no se pueden anotar km al anularlo", 409);
+  }
+
+  if (km > 0 && record.kmReclamoEstado === "POR_APROBAR") {
+    throw new AppError("El chofer ya declaro sus km en este servicio: revisalos en Finanzas > Km", 409);
   }
 
   const mult = kmMultiplier(record);
@@ -81,7 +87,14 @@ export const anularRecordForActor = async (actor, id, { kmRecorridos = 0, soloId
     };
   }
 
+  // La oficina anota los km: cuentan directo y el pedido al chofer queda resuelto.
+  if (record.kmReclamoEstado && (km > 0 || record.kmReclamoEstado === "APROBADO")) {
+    data.kmReclamoEstado = km > 0 ? "APROBADO" : "RECHAZADO";
+    data.kmReclamo = { ...(record.kmReclamo ?? {}), resolucion: { decision: "OFICINA", km, motivo: textoNota, porId: actor.id, at: now.toISOString() } };
+  }
+
   await prisma.record.update({ where: { id }, data, select: { id: true } });
+  if (km === 0 && !yaAnulado && !sinReclamo) await abrirReclamoSiCorresponde(record, { tipo: "ANULADO", origen: "OFICINA" });
   void sincronizzaSicuro({ recordId: id });
   void recalcularViajes([id]);
   // Cambia si el servicio cuenta como trabajado: los peajes que le tocan se revisan en segundo plano.

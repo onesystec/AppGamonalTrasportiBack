@@ -293,7 +293,41 @@ export const solicitarCierreSchema = z.object({
   horasEspera: z.coerce.number().min(0).max(48).optional(),
   nuevaEta: z.preprocess((v) => (v === "" || v == null ? undefined : romeWallClock(v)), z.coerce.date().optional()),
   nota: z.string().trim().max(300).nullable().optional(),
+  salida: z.preprocess((v) => (v === "" || v == null ? undefined : romeWallClock(v)), z.coerce.date().optional()),
+  fin: z.preprocess((v) => (v === "" || v == null ? undefined : romeWallClock(v)), z.coerce.date().optional()),
+  hasta: z.string().trim().max(200).optional(),
+  lat: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().min(-90).max(90).optional()),
+  lng: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().min(-180).max(180).optional()),
 });
+
+// Km reclamados en un servicio anulado o reprogramado (ver kmReclamo.service.js).
+const fechaRoma = z.preprocess((v) => (v === "" || v == null ? undefined : romeWallClock(v)), z.coerce.date().optional());
+const fechaRomaObligatoria = (mensaje) => z.preprocess((v) => (v === "" || v == null ? undefined : romeWallClock(v)), z.coerce.date({ errorMap: () => ({ message: mensaje }) }));
+const kmReclamado = z.coerce.number({ invalid_type_error: "Indica los km recorridos" }).min(0, "No puede ser negativo").max(5000, "Maximo 5000 km");
+const esperaReclamada = z.coerce.number().min(0).max(48);
+
+export const declararKmSchema = z.object({
+  km: kmReclamado,
+  esperaHoras: esperaReclamada.optional(),
+  salida: fechaRomaObligatoria("Indica la hora de salida"),
+  fin: fechaRomaObligatoria("Indica la hora en que terminaste"),
+  hasta: z.string().trim().max(200).optional(),
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
+  nota: z.string().trim().max(300).optional(),
+});
+
+export const aprobarKmSchema = z.object({
+  km: kmReclamado.optional(),
+  esperaHoras: esperaReclamada.optional(),
+  salida: fechaRoma,
+  fin: fechaRoma,
+  motivo: z.string().trim().max(300).optional(),
+});
+
+export const rechazarKmSchema = z.object({ motivo: z.string().trim().min(3, "Explica el motivo").max(300) });
+
+export const listKmQuerySchema = z.object({ estado: z.enum(["PENDIENTES", "RESUELTOS"]).optional() });
 
 export const kmPagoSchema = z.object({
   km: z.coerce.number({ invalid_type_error: "Indica los km a pagar" }).positive("Tienen que ser mayores a 0").max(10000, "Maximo 10000 km").nullable().optional(),
